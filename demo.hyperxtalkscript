@@ -16,6 +16,8 @@ Environment:
    HXTWEB_IDLE    seconds a session is kept after its browser has gone (default 30)
    HXTWEB_BACKGROUND  milliseconds per sweep spent re-checking quiet sessions
                   (default 5; 0 turns the safety net off)
+   HXTWEB_RESIZE  how a resizable stack is resized: "grip" (a corner to drag,
+                  the default), "window" (follows the browser window) or "none"
    HXTWEB_LOG     print a status line every this many seconds
 */
 
@@ -66,6 +68,7 @@ on startup
       end if
       
       if $HXTWEB_IDLE is not empty then hxtWebSetIdleSeconds $HXTWEB_IDLE
+      if $HXTWEB_RESIZE is not empty then hxtWebSetResize $HXTWEB_RESIZE
       -- (empty counts as 0, so an unset variable has to be ruled out first)
       if $HXTWEB_GRIDTABLES is not empty and $HXTWEB_GRIDTABLES is 0 then hxtWebSetGridTables false
       if $HXTWEB_BACKGROUND is not empty then hxtWebSetBackgroundMilliseconds $HXTWEB_BACKGROUND
@@ -88,7 +91,7 @@ on logStatus
 end logStatus
 
 private command buildDemo
-   local tGreet, tClock, tBusy, tWait
+   local tGreet, tClock, tBusy, tWait, tResize
 
    put "local sCount" & return & \
          "on mouseUp" & return & \
@@ -131,8 +134,23 @@ private command buildDemo
          "   put " & quote & "Wait finished at " & quote & " & the long time into field " & quote & "out" & quote & return & \
          "end mouseUp" into tWait
    
+   -- An ordinary resizeStack handler: the name field and the two output
+   -- fields stretch with the window, and the Greet button stays at the right.
+   put "on resizeStack pWidth, pHeight" & return & \
+         "   set the rect of field " & quote & "name" & quote & " to 20,20,pWidth - 140,46" & return & \
+         "   set the rect of button " & quote & "Greet" & quote & " to pWidth - 130,20,pWidth - 20,46" & return & \
+         "   set the rect of field " & quote & "out" & quote & " to 20,88,pWidth - 20,pHeight - 106" & return & \
+         "   set the top of button " & quote & "Clock" & quote & " to pHeight - 86" & return & \
+         "   set the rect of field " & quote & "clock" & quote & " to 150,pHeight - 86,pWidth - 20,pHeight - 60" & return & \
+         "   set the top of button " & quote & "Busy" & quote & " to pHeight - 46" & return & \
+         "   set the top of button " & quote & "Wait" & quote & " to pHeight - 46" & return & \
+         "end resizeStack" into tResize
+   
    lock messages
    create invisible stack "hxtWebTemplate"
+   set the script of stack "hxtWebTemplate" to tResize
+   set the minWidth of stack "hxtWebTemplate" to 420
+   set the minHeight of stack "hxtWebTemplate" to 246
    set the title of stack "hxtWebTemplate" to "hxtWeb demo"
    set the width of stack "hxtWebTemplate" to 420
    set the height of stack "hxtWebTemplate" to 246

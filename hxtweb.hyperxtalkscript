@@ -35,6 +35,7 @@ local sQueue         -- sessions still to visit in this background round
 local sCancelled     -- whether the last web dialog was cancelled
 local sRewrite       -- false turns off translating answer and ask
 local sGridTables    -- false: data grids are drawn from their own controls
+local sResize        -- "grip" (default), "window" or "none"
 local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
@@ -424,6 +425,9 @@ private command flushSession pID
    if tOld["frame"] is not tNew["frame"] then
       pushMessage pID, initJSON(tNew)
    else
+      if tOld["w"] is not tNew["w"] or tOld["h"] is not tNew["h"] or tOld["bg"] is not tNew["bg"] then
+         pushMessage pID, stageJSON(tNew)
+      end if
       put diffJSON(tOld, tNew) into tJSON
       if tJSON is not empty then pushMessage pID, tJSON
    end if
@@ -545,6 +549,15 @@ private command handleEvent pSocket, pParams
       exit handleEvent
    end if
    
+   if pParams["msg"] is "resize" then
+      -- the browser window, or the stack's corner, was dragged to a new size
+      resizeSession tID, pParams["w"], pParams["h"]
+      if sSessions[tID] is an array then flushSession tID
+      watchPending
+      sendResponse pSocket, "204 No Content", "text/plain", empty
+      exit handleEvent
+   end if
+   
    flushSession tID
 
    -- What the user typed, ticked or picked since the last event. The browser
@@ -639,6 +652,34 @@ private command handleEvent pSocket, pParams
    sendResponse pSocket, "204 No Content", "text/plain", empty
 end handleEvent
 
+-- Gives a session's stack a new size and tells it so, as the desktop does
+-- when its window is resized: resizeStack goes to the current card with the
+-- new and old sizes, and the stack's own code (or the geometry manager)
+-- rearranges the controls.
+private command resizeSession pID, pWidth, pHeight
+   local tStack, tOldWidth, tOldHeight, tError
+   put sSessions[pID]["stack"] into tStack
+   if pWidth is not an integer or pHeight is not an integer then exit resizeSession
+   if sResize is "none" or the resizable of stack tStack is false then exit resizeSession
+   put max(the minWidth of stack tStack, min(the maxWidth of stack tStack, pWidth, 8000)) into pWidth
+   put max(the minHeight of stack tStack, min(the maxHeight of stack tStack, pHeight, 8000)) into pHeight
+   put the width of stack tStack into tOldWidth
+   put the height of stack tStack into tOldHeight
+   if pWidth is tOldWidth and pHeight is tOldHeight then exit resizeSession
+   lock messages
+   set the width of stack tStack to pWidth
+   set the height of stack tStack to pHeight
+   unlock messages
+   set the defaultStack to tStack
+   put true into sSessions[pID]["busy"]
+   try
+      dispatch "resizeStack" to this card of stack tStack with pWidth, pHeight, tOldWidth, tOldHeight
+   catch tError
+      write "hxtWeb: resizeStack failed in session" && pID & return & tError & return to stderr
+   end try
+   if sSessions[pID] is an array then put false into sSessions[pID]["busy"]
+end resizeSession
+
 ------------------------------------------------------------------------
 -- Dialogs
 --
@@ -722,6 +763,16 @@ end webAnswerColor
 function isWebApp
    return sessionOfTarget() is not empty
 end isWebApp
+
+-- How a resizable stack is resized in the browser:
+--   "grip"    it opens at its own size and has a corner to drag (default)
+--   "window"  it follows the size of the browser window
+--   "none"    it stays at its own size
+-- Either way the stack is sent resizeStack, as on the desktop, and a stack
+-- whose resizable property is false is never resized.
+command hxtWebSetResize pMode
+   put pMode into sResize
+end hxtWebSetResize
 
 -- Table-style data grids are normally redrawn as HTML tables. With this
 -- off, the controls the data grid library itself lays out are sent instead.
@@ -975,6 +1026,13 @@ private function takeSnapshot pStack
    put the width of stack pStack into tSnap["w"]
    put the height of stack pStack into tSnap["h"]
    put ownColor(tCard, "backgroundColor", tColors) into tSnap["bg"]
+   put "none" into tSnap["resize"]
+   if the resizable of stack pStack and sResize is not "none" then
+      put "grip" into tSnap["resize"]
+      if sResize is "window" then put "window" into tSnap["resize"]
+      put the minWidth of stack pStack & comma & the minHeight of stack pStack & comma & \
+            the maxWidth of stack pStack & comma & the maxHeight of stack pStack into tSnap["limits"]
+   end if
    repeat with tIndex = 1 to the number of controls of tCard
       put the long id of control tIndex of tCard into tRef
       -- a data grid is drawn as a table; the controls inside it are not sent
@@ -1061,14 +1119,14 @@ private function takeSnapshot pStack
       put tProps into tSnap["c"][tID]
    end repeat
    -- anything here changing means the page is rebuilt, not patched
-   put the id of tCard & "|" & tSnap["w"] & "|" & tSnap["h"] & "|" & tSnap["bg"] & "|" & tSnap["order"] into tSnap["frame"]
+   put the id of tCard & "|" & tSnap["order"] into tSnap["frame"]
    return tSnap
 end takeSnapshot
 
 -- What an HTML table needs to stand in for a table-style data grid: the
 -- visible columns, their headings and widths, the rows, and the colours.
 private command gridLook pRef, @xProps
-   local tColumn, tKeep, tPosition, tLine, tRow
+   local tColumn, tKeep, tPosition, tRow, tData, tColumns, tIndex, tCell
    put 0 into tPosition
    repeat for each line tColumn in the dgProp["columns"] of pRef
       add 1 to tPosition
@@ -1083,11 +1141,18 @@ private command gridLook pRef, @xProps
    end repeat
    delete the last char of xProps["labels"]
    delete the last char of xProps["widths"]
-   set the itemDelimiter to tab
-   repeat for each line tLine in the dgText of pRef
+   -- Rows come from the data itself, not from dgText: a cell holding a
+   -- return or a tab would otherwise be split into extra rows and columns.
+   -- A return inside a cell travels as a line-separator character.
+   put the dgData of pRef into tData
+   put the dgProp["columns"] of pRef into tColumns
+   repeat for each item tIndex in the dgIndexes of pRef
       put empty into tRow
-      repeat for each word tPosition in replaceText(tKeep, comma, space)
-         put item tPosition of tLine & tab after tRow
+      repeat for each item tPosition in tKeep
+         put tData[tIndex][line tPosition of tColumns] into tCell
+         replace tab with space in tCell
+         replace return with numToCodepoint(8232) in tCell
+         put tCell & tab after tRow
       end repeat
       delete the last char of tRow
       put tRow & return after xProps["data"]
@@ -1141,8 +1206,19 @@ private function initJSON pSnap
          quote & "w" & quote & ":" & pSnap["w"] & "," & \
          quote & "h" & quote & ":" & pSnap["h"] & "," & \
          quote & "bg" & quote & ":" & jsonString(pSnap["bg"]) & "," & \
+         quote & "resize" & quote & ":" & jsonString(pSnap["resize"]) & "," & \
+         quote & "limits" & quote & ":" & jsonString(pSnap["limits"]) & "," & \
          quote & "c" & quote & ":[" & tJSON & "]}"
 end initJSON
+
+-- The stack's own size and colour, sent when they change without the page
+-- needing to be rebuilt.
+private function stageJSON pSnap
+   return "{" & quote & "t" & quote & ":" & quote & "stage" & quote & "," & \
+         quote & "w" & quote & ":" & pSnap["w"] & "," & \
+         quote & "h" & quote & ":" & pSnap["h"] & "," & \
+         quote & "bg" & quote & ":" & jsonString(pSnap["bg"]) & "}"
+end stageJSON
 
 private function diffJSON pOld, pNew
    local tJSON, tID, tProp, tChanged
@@ -1175,13 +1251,20 @@ private function controlJSON pID, pProps
 end controlJSON
 
 private function jsonString pText
-   local tSlash
+   local tSlash, tCode
    put numToCodepoint(92) into tSlash
    replace tSlash with tSlash & tSlash in pText
    replace quote with tSlash & quote in pText
    replace numToCodepoint(13) with tSlash & "r" in pText
    replace numToCodepoint(10) with tSlash & "n" in pText
    replace numToCodepoint(9) with tSlash & "t" in pText
+   -- any other control character would make the message unreadable
+   if matchText(pText, "[\x00-\x08\x0B\x0C\x0E-\x1F]") then
+      repeat with tCode = 0 to 31
+         if tCode is among the items of "9,10,13" then next repeat
+         replace numToCodepoint(tCode) with tSlash & "u00" & format("%02x", tCode) in pText
+      end repeat
+   end if
    return quote & pText & quote
 end jsonString
 

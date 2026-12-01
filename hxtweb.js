@@ -294,7 +294,7 @@
       row.style.background = colour(shade);
       line.split('\t').forEach(function (cell, at) {
         var td = row.insertCell();
-        td.textContent = cell;
+        td.textContent = cell.replace(/\u2028/g, '\n');
         if (Number(widths[at]) > 0) {
           td.style.width = td.style.maxWidth = widths[at] + 'px';
         }
@@ -570,6 +570,54 @@
     (input || box.dialogDefault).focus();
   }
 
+  // Resizing. The stack is the size the server says it is; the browser only
+  // asks. In "grip" mode the stack has a corner to drag, like a window. In
+  // "window" mode it follows the browser window. Either way the server sets
+  // the stack's size and sends it resizeStack, and the result comes back.
+  var known = { w: 0, h: 0 };
+  var resizeMode = 'none';
+  var sizeTimer = null;
+
+  function sized(w, h) {
+    known = { w: Number(w), h: Number(h) };
+    stage.style.width = known.w + 'px';
+    stage.style.height = known.h + 'px';
+  }
+
+  function ask(w, h) {
+    w = Math.round(w);
+    h = Math.round(h);
+    if (resizeMode === 'none' || (w === known.w && h === known.h)) return;
+    clearTimeout(sizeTimer);
+    sizeTimer = setTimeout(function () {
+      var body = new URLSearchParams({ s: session, msg: 'resize', w: w, h: h });
+      queue = queue.then(function () { return post(body); }).catch(function () {});
+    }, 120);
+  }
+
+  function fill() {
+    if (resizeMode === 'window') ask(window.innerWidth - 50, window.innerHeight - 50);
+  }
+
+  function resizing(mode, limits) {
+    resizeMode = mode || 'none';
+    var parts = (limits || '').split(',').map(Number);
+    stage.style.resize = resizeMode === 'grip' ? 'both' : '';
+    stage.style.minWidth = resizeMode === 'grip' && parts[0] > 0 ? parts[0] + 'px' : '';
+    stage.style.minHeight = resizeMode === 'grip' && parts[1] > 0 ? parts[1] + 'px' : '';
+    stage.style.maxWidth = resizeMode === 'grip' && parts[2] > 0 && parts[2] < 30000 ? parts[2] + 'px' : '';
+    stage.style.maxHeight = resizeMode === 'grip' && parts[3] > 0 && parts[3] < 30000 ? parts[3] + 'px' : '';
+    fill();
+  }
+
+  window.addEventListener('resize', fill);
+  if (window.ResizeObserver) {
+    new ResizeObserver(function () {
+      // dragging the corner changes the element; the server has the last word
+      if (resizeMode === 'grip') ask(stage.clientWidth, stage.clientHeight);
+    }).observe(stage);
+  }
+
   // The mouse wheel over a group that has its own scrollbar (a data grid,
   // a scrolling group) moves that scrollbar, as it would on the desktop.
   var wheelTimer = null;
@@ -608,12 +656,15 @@
   };
   stream.onmessage = function (event) {
     var message = JSON.parse(event.data);
-    if (message.t === 'init') {
+    if (message.t === 'stage') {
+      sized(message.w, message.h);
+      stage.style.background = colour(message.bg);
+    } else if (message.t === 'init') {
       stage.textContent = '';
       controls = {};
-      stage.style.width = message.w + 'px';
-      stage.style.height = message.h + 'px';
+      sized(message.w, message.h);
       stage.style.background = colour(message.bg);
+      resizing(message.resize, message.limits);
       message.c.forEach(function (c) {
         var entry = build(c);
         if (!entry) return;

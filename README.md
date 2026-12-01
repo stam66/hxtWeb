@@ -45,6 +45,7 @@ Environment variables:
 - `HXTWEB_BENCH`: clone the stack this many times, print the cost, and quit
 - `HXTWEB_IDLE`: seconds a session is kept after its browser has gone (default 30)
 - `HXTWEB_BACKGROUND`: milliseconds per sweep for re-checking quiet sessions (default 5, 0 for off)
+- `HXTWEB_RESIZE`: `grip`, `window` or `none` (see "Size and resizing")
 - `HXTWEB_LOG`: print a status line (sessions, stacks, memory) every this many seconds
 
 On a Linux server the engine needs the X11 client libraries and at least one
@@ -98,8 +99,21 @@ loads these for you on the desktop; here, name them in `HXTWEB_LIBS`: library
 stacks (the data grid library), script libraries (also put in use) and
 compiled extension modules (`module.lcm`).
 
-`revUpdateGeometry` does nothing unless the IDE's geometry library is loaded:
-a page is drawn at the stack's own size and never resized.
+## Size and resizing
+
+A stack appears at its own size, centred in the browser window. If its
+`resizable` property is true it can be resized, and is then sent
+`resizeStack` with the new and old sizes, as on the desktop, so its own
+resize handler rearranges the controls. The stack's minimum and maximum
+sizes are respected. `HXTWEB_RESIZE` (or `hxtWebSetResize`) chooses how:
+
+- `grip` (the default): the stack has a corner to drag, like a window;
+- `window`: the stack follows the size of the browser window;
+- `none`: the stack stays at its own size.
+
+Stacks laid out with the IDE's geometry manager need its libraries loaded
+(`revcommonlibrary` and `revgeometrylibrary`, through `HXTWEB_LIBS`) for
+resizing to move anything. Without them `revUpdateGeometry` does nothing.
 
 ## How changes reach the browser
 
