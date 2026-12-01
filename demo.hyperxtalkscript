@@ -7,22 +7,39 @@ Runs the hxtWeb slice headless:
 Environment:
    HXTWEB_PORT    port to listen on (default 8765)
    HXTWEB_STACK   path of a stack file to serve instead of the built-in demo
+   HXTWEB_LIBS    library stacks to load first, separated by colons (for
+                  example the IDE's revdatagridlibrary.rev)
+   HXTWEB_DEMO    "controls" serves a second built-in stack: list field,
+                  styled text, link, shapes, scrollbar and web dialogs
    HXTWEB_BENCH   clone the stack this many times, print the cost, and quit
    HXTWEB_IDLE    seconds a session is kept after its browser has gone (default 30)
    HXTWEB_LOG     print a status line every this many seconds
 */
 
 on startup
-   local tFolder, tTemplate, tPort, tError
+   local tFolder, tTemplate, tPort, tError, tLibrary
    try
       set the itemDelimiter to slash
       put item 1 to -2 of the effective filename of me into tFolder
       start using stack (tFolder & "/hxtweb.hyperxtalkscript")
 
+      -- Stacks the served stack depends on, such as the data grid library
+      -- (a standalone built by the IDE carries these itself).
+      set the itemDelimiter to ":"
+      repeat for each item tLibrary in $HXTWEB_LIBS
+         lock messages
+         get the short name of stack tLibrary
+         unlock messages
+      end repeat
+      set the itemDelimiter to slash
+      
       if $HXTWEB_STACK is not empty then
          lock messages
          put the short name of stack $HXTWEB_STACK into tTemplate
          unlock messages
+      else if $HXTWEB_DEMO is "controls" then
+         buildControlsDemo
+         put "hxtWebControls" into tTemplate
       else
          buildDemo
          put "hxtWebTemplate" into tTemplate
@@ -142,3 +159,103 @@ private command buildDemo
    set the script of button "Wait" to tWait
    unlock messages
 end buildDemo
+
+private function q pText
+   return quote & pText & quote
+end q
+
+-- A second demo: the control types beyond buttons and plain fields.
+private command buildControlsDemo
+   local tList, tLink, tDrag, tAsk, tConfirm
+   
+   put "on selectionChanged" & return & \
+         "   put " & q("You chose ") & " & the hilitedText of me into field " & q("status") & return & \
+         "end selectionChanged" into tList
+   
+   put "on linkClicked pLink" & return & \
+         "   put " & q("Link clicked: ") & " & pLink into field " & q("status") & return & \
+         "end linkClicked" into tLink
+   
+   put "on scrollbarDrag pValue" & return & \
+         "   put " & q("Scrollbar at ") & " & pValue into field " & q("status") & return & \
+         "end scrollbarDrag" into tDrag
+   
+   put "on mouseUp" & return & \
+         "   webAsk " & q("What is your name?") & ", " & q("Stam") & return & \
+         "   if the result is empty then" & return & \
+         "      put " & q("You cancelled.") & " into field " & q("status") & return & \
+         "   else" & return & \
+         "      put " & q("Hello, ") & " & the result & " & q("!") & " into field " & q("status") & return & \
+         "   end if" & return & \
+         "end mouseUp" into tAsk
+   
+   put "on mouseUp" & return & \
+         "   webAnswer " & q("Delete everything?") & ", " & q("Cancel,Delete") & return & \
+         "   put " & q("You chose ") & " & the result into field " & q("status") & return & \
+         "end mouseUp" into tConfirm
+   
+   lock messages
+   create invisible stack "hxtWebControls"
+   set the title of stack "hxtWebControls" to "hxtWeb controls"
+   set the width of stack "hxtWebControls" to 520
+   set the height of stack "hxtWebControls" to 330
+   set the defaultStack to "hxtWebControls"
+   
+   create field "fruit"
+   set the rect of field "fruit" to 20,20,180,130
+   set the text of field "fruit" to "Apple" & return & "Banana" & return & "Cherry" & return & "Damson" & return & "Elderberry"
+   set the lockText of field "fruit" to true
+   set the listBehavior of field "fruit" to true
+   set the vScrollbar of field "fruit" to true
+   set the script of field "fruit" to tList
+   
+   create field "styled"
+   set the rect of field "styled" to 200,20,500,130
+   set the lockText of field "styled" to true
+   set the htmlText of field "styled" to "<p>Plain, <b>bold</b>, <i>italic</i>, <font color=" & q("#CC0000") & ">red</font>, " & \
+         "and a <a href=" & q("the-docs") & ">link</a>.</p><p></p><p><font size=" & q("20") & ">A bigger line</font></p>"
+   set the script of field "styled" to tLink
+   
+   create graphic "triangle"
+   set the style of graphic "triangle" to "polygon"
+   set the points of graphic "triangle" to "30,220" & return & "70,150" & return & "110,220" & return & "30,220"
+   set the opaque of graphic "triangle" to true
+   set the backgroundColor of graphic "triangle" to "255,200,60"
+   set the lineSize of graphic "triangle" to 2
+   
+   create graphic "hexagon"
+   set the style of graphic "hexagon" to "regular"
+   set the polySides of graphic "hexagon" to 6
+   set the rect of graphic "hexagon" to 130,150,210,220
+   set the opaque of graphic "hexagon" to true
+   set the backgroundColor of graphic "hexagon" to "120,180,255"
+   
+   create graphic "diagonal"
+   set the style of graphic "diagonal" to "line"
+   set the points of graphic "diagonal" to "230,220" & return & "300,150"
+   set the lineSize of graphic "diagonal" to 3
+   set the foregroundColor of graphic "diagonal" to "0,140,70"
+   
+   create scrollbar "level"
+   set the rect of scrollbar "level" to 320,180,500,196
+   set the startValue of scrollbar "level" to 0
+   set the endValue of scrollbar "level" to 100
+   set the thumbSize of scrollbar "level" to 10
+   set the thumbPosition of scrollbar "level" to 30
+   set the script of scrollbar "level" to tDrag
+   
+   create button "Ask"
+   set the label of button "Ask" to "Ask my name"
+   set the rect of button "Ask" to 20,240,150,266
+   set the script of button "Ask" to tAsk
+   
+   create button "Confirm"
+   set the label of button "Confirm" to "Confirm delete"
+   set the rect of button "Confirm" to 160,240,290,266
+   set the script of button "Confirm" to tConfirm
+   
+   create field "status"
+   set the rect of field "status" to 20,285,500,311
+   set the lockText of field "status" to true
+   unlock messages
+end buildControlsDemo

@@ -4,26 +4,41 @@
 (function () {
   'use strict';
 
+  var SVG = 'http://www.w3.org/2000/svg';
   var session = window.HXT_SESSION;
   var stage = document.getElementById('hxt-stage');
-  var controls = {};   // id -> { kind, style, el, input, text }
+  var controls = {};   // id -> { kind, style, el, input, text, ... }
   var dirty = {};      // parameters waiting to go with the next event
   var queue = Promise.resolve();
 
   var style = document.createElement('style');
   style.textContent =
     'body{margin:24px;background:#f3f3f3;font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
-    '#hxt-stage{position:relative;background:#fff;border:1px solid #c8c8c8;border-radius:6px;overflow:hidden}' +
+    '#hxt-stage{position:relative;background:#ececec;border:1px solid #c8c8c8;border-radius:6px;overflow:hidden}' +
     '#hxt-stage .hxt-c{position:absolute;box-sizing:border-box;margin:0;font-family:inherit;font-size:13px}' +
     '#hxt-stage .hxt-group{overflow:hidden;pointer-events:none}' +
     '#hxt-stage .hxt-group>.hxt-c{pointer-events:auto}' +
     '#hxt-stage .hxt-group>.hxt-graphic,#hxt-stage .hxt-group>.hxt-group{pointer-events:none}' +
     '#hxt-stage .hxt-label{padding:4px 6px;white-space:pre-wrap;overflow:hidden}' +
+    '#hxt-stage .hxt-label a{color:#06c;text-decoration:underline;cursor:pointer}' +
     '#hxt-stage .hxt-check{display:flex;align-items:center;gap:6px}' +
     '#hxt-stage .hxt-check input{margin:0 0 0 2px}' +
     '#hxt-stage .hxt-graphic{pointer-events:none}' +
+    '#hxt-stage svg.hxt-graphic{overflow:visible}' +
     '#hxt-stage .hxt-flat{background:none;border:none}' +
-    '#hxt-stage textarea{resize:none}';
+    '#hxt-stage textarea{resize:none}' +
+    '#hxt-stage .hxt-list{overflow:auto;background:#fff;border:1px solid #b4b4b4;cursor:default;user-select:none}' +
+    '#hxt-stage .hxt-list .hxt-row{padding:1px 6px;white-space:pre;min-height:1.2em}' +
+    '#hxt-stage .hxt-list .hxt-on{background:#2f6fdf;color:#fff}' +
+    '#hxt-stage .hxt-list table{border-collapse:collapse;width:100%}' +
+    '#hxt-stage .hxt-list th{position:sticky;top:0;background:#ececec;text-align:left;font-weight:600;' +
+      'padding:2px 6px;border-bottom:1px solid #b4b4b4}' +
+    '#hxt-stage .hxt-list td{padding:2px 6px;white-space:pre;border-bottom:1px solid #eee}' +
+    'dialog.hxt-dialog{border:1px solid #b4b4b4;border-radius:8px;padding:18px 20px;min-width:260px;max-width:440px;' +
+      'font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
+    'dialog.hxt-dialog p{margin:0 0 14px;white-space:pre-wrap}' +
+    'dialog.hxt-dialog input{width:100%;box-sizing:border-box;margin:0 0 14px;font:inherit}' +
+    'dialog.hxt-dialog div{display:flex;justify-content:flex-end;gap:8px}';
   document.head.appendChild(style);
 
   // Engine colours are "r,g,b" or a name. Names the browser does not know
@@ -32,6 +47,10 @@
     if (!value) return '';
     if (/^\d+,\d+,\d+$/.test(value)) return 'rgb(' + value + ')';
     return CSS.supports('color', value) ? value : '';
+  }
+
+  function post(body) {
+    return fetch('/event', { method: 'POST', body: body });
   }
 
   // Events go one at a time, in order, each carrying the edits made since
@@ -43,21 +62,76 @@
     body.set('msg', message);
     Object.keys(dirty).forEach(function (key) { body.set(key, dirty[key]); });
     dirty = {};
-    queue = queue.then(function () {
-      return fetch('/event', { method: 'POST', body: body });
-    }).catch(function () {});
+    queue = queue.then(function () { return post(body); }).catch(function () {});
+  }
+
+  // Rebuilds a field's styled text from the engine's htmlText. Nothing from
+  // the server is inserted as markup: only these tags are recreated, and
+  // text goes in as text.
+  function styled(html, id) {
+    var source = new DOMParser().parseFromString(html, 'text/html');
+    var out = document.createDocumentFragment();
+    Array.prototype.forEach.call(source.body.childNodes, function (node) {
+      if (node.nodeType === 1) copyNode(node, out, id);   // skip the newlines between paragraphs
+    });
+    return out;
+  }
+
+  function copyNode(node, to, id) {
+    if (node.nodeType === 3) {
+      to.appendChild(document.createTextNode(node.nodeValue));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var tag = node.tagName.toLowerCase();
+    var el;
+    if (tag === 'p') {
+      el = document.createElement('div');
+      if (node.getAttribute('align')) el.style.textAlign = node.getAttribute('align');
+      if (!node.childNodes.length) el.appendChild(document.createElement('br'));
+    } else if (['b', 'i', 'u', 'sub', 'sup'].indexOf(tag) >= 0) {
+      el = document.createElement(tag);
+    } else if (tag === 'strike' || tag === 's') {
+      el = document.createElement('s');
+    } else if (tag === 'br') {
+      to.appendChild(document.createElement('br'));
+      return;
+    } else if (tag === 'font') {
+      el = document.createElement('span');
+      el.style.color = colour(node.getAttribute('color'));
+      el.style.backgroundColor = colour(node.getAttribute('bgcolor'));
+      if (Number(node.getAttribute('size')) > 0) el.style.fontSize = Number(node.getAttribute('size')) + 'px';
+      if (node.getAttribute('face')) el.style.fontFamily = JSON.stringify(node.getAttribute('face'));
+    } else if (tag === 'a') {
+      el = document.createElement('a');
+      var target = node.getAttribute('href') || node.getAttribute('name') || node.textContent;
+      el.addEventListener('click', function (event) {
+        event.preventDefault();
+        dirty['k_' + id] = target;
+        send(id, 'linkClicked');
+      });
+    } else {
+      el = document.createElement('span');
+    }
+    Array.prototype.forEach.call(node.childNodes, function (child) { copyNode(child, el, id); });
+    to.appendChild(el);
   }
 
   function build(c) {
     var kindStyle = (c.style || '').toLowerCase();
-    var entry = { kind: c.kind, style: kindStyle, parent: c.parent || '' };
+    var entry = { id: c.id, kind: c.kind, style: kindStyle, parent: c.parent || '' };
     var el;
     if (c.kind === 'group') {
       el = document.createElement('div');
       el.className = 'hxt-group';
+    } else if (c.kind === 'datagrid') {
+      el = document.createElement('div');
+      el.className = 'hxt-list';
+      entry.table = document.createElement('table');
+      el.appendChild(entry.table);
     } else if (c.kind === 'scrollbar' && kindStyle === 'progress') {
       el = document.createElement('progress');
-    } else if (c.kind === 'scrollbar' && kindStyle === 'scale') {
+    } else if (c.kind === 'scrollbar') {
       el = document.createElement('input');
       el.type = 'range';
       entry.input = el;
@@ -90,6 +164,10 @@
       entry.input = el;
       entry.text = el;
       el.addEventListener('click', function () { send(c.id, 'mouseUp'); });
+    } else if (c.kind === 'field' && c.list === 'true') {
+      el = document.createElement('div');
+      el.className = 'hxt-list';
+      entry.list = true;
     } else if (c.kind === 'field' && c.locked !== 'true') {
       var rect = c.rect.split(',');
       el = document.createElement(rect[3] - rect[1] > 36 ? 'textarea' : 'input');
@@ -99,8 +177,11 @@
     } else if (c.kind === 'field') {
       el = document.createElement('div');
       el.className = 'hxt-label';
-    } else if (c.kind === 'graphic' &&
-               ['rectangle', 'roundrect', 'oval', 'line'].indexOf(kindStyle) >= 0) {
+    } else if (c.kind === 'graphic' && c.points !== undefined) {
+      el = document.createElementNS(SVG, 'svg');
+      el.setAttribute('class', 'hxt-graphic');
+      entry.svg = true;
+    } else if (c.kind === 'graphic' && ['rectangle', 'roundrect', 'oval'].indexOf(kindStyle) >= 0) {
       el = document.createElement('div');
       el.className = 'hxt-graphic';
     } else if (c.kind === 'image') {
@@ -109,7 +190,7 @@
       el.alt = '';
       el.src = '/img?s=' + encodeURIComponent(session) + '&id=' + c.id;
     } else {
-      return null;   // control types this slice does not draw
+      return null;   // control types this client does not draw
     }
     el.classList.add('hxt-c');
     entry.el = el;
@@ -127,11 +208,84 @@
     entry.el.style.width = (r[2] - r[0]) + 'px';
     entry.el.style.height = (r[3] - r[1]) + 'px';
     entry.wide = (r[2] - r[0]) >= (r[3] - r[1]);
+    if (entry.svg) {
+      // the points are in card coordinates, so the drawing area is too
+      entry.el.setAttribute('viewBox', r[0] + ' ' + r[1] + ' ' + (r[2] - r[0]) + ' ' + (r[3] - r[1]));
+    }
+    if (entry.kind === 'scrollbar' && entry.input) {
+      entry.el.style.writingMode = entry.wide ? '' : 'vertical-lr';
+    }
     if (entry.kind === 'group') {
       Object.keys(controls).forEach(function (other) {
         if (controls[other].parent === String(id)) place(other);
       });
     }
+  }
+
+  function rows(entry, lines) {
+    var el = entry.el;
+    el.textContent = '';
+    lines.forEach(function (line, index) {
+      var row = document.createElement('div');
+      row.className = 'hxt-row';
+      row.textContent = line;
+      row.addEventListener('click', function () {
+        mark(entry, String(index + 1));
+        dirty['l_' + entry.id] = index + 1;
+        send(entry.id, 'listClick');
+      });
+      el.appendChild(row);
+    });
+  }
+
+  function grid(entry) {
+    var table = entry.table;
+    table.textContent = '';
+    var head = table.createTHead().insertRow();
+    (entry.labels || '').split('\t').forEach(function (label) {
+      var th = document.createElement('th');
+      th.textContent = label;
+      head.appendChild(th);
+    });
+    var body = table.createTBody();
+    if (!entry.data) return;
+    entry.data.split('\n').forEach(function (line, index) {
+      var row = body.insertRow();
+      row.className = 'hxt-row';
+      line.split('\t').forEach(function (cell) { row.insertCell().textContent = cell; });
+      row.addEventListener('click', function () {
+        mark(entry, String(index + 1));
+        dirty['g_' + entry.id] = index + 1;
+        send(entry.id, 'gridClick');
+      });
+    });
+  }
+
+  // Highlights the chosen rows of a list or grid ("2" or "2,5").
+  function mark(entry, hilited) {
+    var chosen = (hilited || '').split(',');
+    var all = entry.el.querySelectorAll('.hxt-row');
+    Array.prototype.forEach.call(all, function (row, index) {
+      row.classList.toggle('hxt-on', chosen.indexOf(String(index + 1)) >= 0);
+    });
+    entry.hilited = hilited;
+  }
+
+  function draw(entry) {
+    var el = entry.el;
+    el.textContent = '';
+    var filled = entry.opaque && entry.style !== 'line';
+    (entry.points || '').split('\n\n').forEach(function (part) {
+      var points = part.trim().replace(/\n/g, ' ');
+      if (!points) return;
+      var shape = document.createElementNS(SVG, 'polyline');
+      shape.setAttribute('points', points);
+      shape.setAttribute('fill', filled ? (colour(entry.bg) || '#fff') : 'none');
+      shape.setAttribute('stroke', entry.line > 0 ? (colour(entry.color) || '#000') : 'none');
+      shape.setAttribute('stroke-width', entry.line || 1);
+      shape.setAttribute('stroke-linejoin', 'round');
+      el.appendChild(shape);
+    });
   }
 
   function apply(entry, c) {
@@ -144,11 +298,7 @@
       if (c.min !== undefined) el.min = c.min;
       if (c.max !== undefined) el.max = c.max;
       if (c.value !== undefined) {
-        // a progress element counts from zero
-        if (el.tagName === 'PROGRESS') {
-          entry.value = Number(c.value);
-          el.max = Number(el.max) || 100;
-        }
+        if (el.tagName === 'PROGRESS') el.max = Number(el.max) || 100;
         el.value = c.value;
       }
     }
@@ -185,11 +335,30 @@
       }
       el.value = entry.label;
     }
-    if (c.hilite !== undefined && entry.input && entry.input.type !== undefined &&
+    if (c.hilite !== undefined && entry.input &&
         (entry.input.type === 'checkbox' || entry.input.type === 'radio')) {
       entry.input.checked = c.hilite === 'true';
     }
-    if (c.text !== undefined) {
+
+    // Text
+    if (entry.list) {
+      if (c.text !== undefined) {
+        rows(entry, c.text === '' ? [] : c.text.split('\n'));
+        mark(entry, entry.hilited);
+      }
+      if (c.hilited !== undefined) mark(entry, c.hilited);
+    } else if (entry.kind === 'datagrid') {
+      if (c.labels !== undefined) entry.labels = c.labels;
+      if (c.data !== undefined) entry.data = c.data;
+      if (c.labels !== undefined || c.data !== undefined) {
+        grid(entry);
+        mark(entry, entry.hilited);
+      }
+      if (c.hilited !== undefined) mark(entry, c.hilited);
+    } else if (c.html !== undefined) {
+      el.textContent = '';
+      el.appendChild(styled(c.html, entry.id));
+    } else if (c.text !== undefined) {
       if (entry.input) {
         if (entry.input.value !== c.text) entry.input.value = c.text;
       } else {
@@ -208,7 +377,7 @@
     if (entry.kind === 'field' || entry.kind === 'button') {
       if (c.color !== undefined) el.style.color = colour(c.color);
     }
-    if (entry.kind === 'field' && !entry.input) {
+    if (entry.kind === 'field' && !entry.input && !entry.list) {
       if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
       if (c.bg !== undefined) entry.bg = c.bg;
       if (c.opaque !== undefined || c.bg !== undefined) {
@@ -217,23 +386,73 @@
       if (c.border !== undefined) {
         el.style.border = c.border === 'true' ? '1px solid #b4b4b4' : '';
       }
+      if (c.scroll !== undefined) el.style.overflow = c.scroll === 'true' ? 'auto' : '';
     }
     if (entry.kind === 'graphic') {
       if (c.line !== undefined) entry.line = Number(c.line);
       if (c.color !== undefined) entry.color = c.color;
       if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
       if (c.bg !== undefined) entry.bg = c.bg;
-      var stroke = entry.line + 'px solid ' + (colour(entry.color) || '#000');
-      if (entry.style === 'line') {
-        el.style.border = '';
-        el.style[entry.wide ? 'borderTop' : 'borderLeft'] = stroke;
+      if (c.points !== undefined) entry.points = c.points;
+      if (entry.svg) {
+        draw(entry);
       } else {
-        el.style.border = entry.line > 0 ? stroke : '';
+        el.style.border = entry.line > 0 ? entry.line + 'px solid ' + (colour(entry.color) || '#000') : '';
         el.style.background = entry.opaque ? (colour(entry.bg) || '#fff') : '';
         el.style.borderRadius =
           entry.style === 'oval' ? '50%' : entry.style === 'roundrect' ? '8px' : '';
       }
     }
+  }
+
+  // webAnswer and webAsk on the server: the handler waits for this reply.
+  // It goes straight to the server, not through the queue, because the click
+  // that started the handler is still waiting for its own answer.
+  function dialog(message) {
+    var box = document.createElement('dialog');
+    box.className = 'hxt-dialog';
+    var text = document.createElement('p');
+    text.textContent = message.text;
+    box.appendChild(text);
+    var input = null;
+    if (message.kind === 'ask') {
+      input = document.createElement('input');
+      input.value = message.value || '';
+      box.appendChild(input);
+    }
+    var buttons = document.createElement('div');
+    box.appendChild(buttons);
+
+    function reply(value) {
+      var body = new URLSearchParams({ s: session, msg: 'dialog', n: message.n, reply: value });
+      post(body).catch(function () {});
+      box.close();
+      box.remove();
+    }
+    message.buttons.forEach(function (label, index) {
+      var button = document.createElement('button');
+      button.textContent = label;
+      var last = index === message.buttons.length - 1;
+      button.addEventListener('click', function () {
+        if (input) reply(last ? input.value : '');
+        else reply(label);
+      });
+      buttons.appendChild(button);
+      if (last) box.dialogDefault = button;
+    });
+    // Escape must still send a reply, or the handler would wait for ever
+    box.addEventListener('cancel', function (event) {
+      event.preventDefault();
+      reply(input ? '' : message.buttons[0]);
+    });
+    if (input) {
+      input.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') reply(input.value);
+      });
+    }
+    document.body.appendChild(box);
+    box.showModal();
+    (input || box.dialogDefault).focus();
   }
 
   var stream = new EventSource('/events?s=' + encodeURIComponent(session));
@@ -268,6 +487,8 @@
       message.c.forEach(function (c) {
         if (controls[c.id]) apply(controls[c.id], c);
       });
+    } else if (message.t === 'dialog') {
+      dialog(message);
     }
   };
 })();

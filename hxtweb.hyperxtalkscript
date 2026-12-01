@@ -16,7 +16,7 @@ Nothing here is hardened: no TLS, no authentication, no request limits.
 constant kSweepMilliseconds = 200
 constant kPumpMilliseconds = 5
 constant kIdleSeconds = 30
-constant kEvents = "mouseUp,closeField,menuPick,scrollbarDrag"
+constant kEvents = "mouseUp,closeField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked"
 
 local sTemplate      -- short name of the stack that sessions are cloned from
 local sFolder        -- folder holding hxtweb.js
@@ -24,6 +24,8 @@ local sSessions      -- [id]["stack"], ["snap"], ["socket"], ["seen"]
 local sRequests      -- [socket]["method"], ["path"], ["query"]
 local sStreams       -- [socket] = session id, for open event streams
 local sSerial
+local sStackSessions -- [session stack name] = session id
+local sDialogSerial
 local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
@@ -245,6 +247,7 @@ private function newSession
    local tID
    put uuid() into tID
    put newSessionStack() into sSessions[tID]["stack"]
+   put tID into sStackSessions[sSessions[tID]["stack"]]
    put the seconds into sSessions[tID]["seen"]
    return tID
 end newSession
@@ -258,6 +261,7 @@ private command endSession pID
       close socket tSocket
    end if
    delete variable sSessions[pID]
+   delete variable sStackSessions[tStack]
    if there is a stack tStack then
       lock messages
       delete stack tStack
@@ -360,7 +364,7 @@ on hxtwSweep
    put the seconds into tNow
    repeat for each line tID in the keys of sSessions
       if sSessions[tID]["socket"] is empty then
-         if tNow - sSessions[tID]["seen"] > idleSeconds() then
+         if tNow - sSessions[tID]["seen"] > idleSeconds() and sSessions[tID]["busy"] is not true then
             endSession tID
          end if
       else
@@ -384,6 +388,17 @@ private command handleEvent pSocket, pParams
       exit handleEvent
    end if
    put sSessions[tID]["stack"] into tStack
+   
+   if pParams["msg"] is "dialog" then
+      -- the answer to a webAnswer or webAsk that a handler is waiting on
+      if pParams["n"] is sSessions[tID]["dialog"] then
+         put pParams["reply"] into sSessions[tID]["reply"]
+         put empty into sSessions[tID]["dialog"]
+      end if
+      sendResponse pSocket, "204 No Content", "text/plain", empty
+      exit handleEvent
+   end if
+   
    flushSession tID
 
    -- What the user typed, ticked or picked since the last event. The browser
@@ -414,43 +429,134 @@ private command handleEvent pSocket, pParams
       else if tKey begins with "m_" and sSessions[tID]["snap"]["c"][tControl]["style"] is "menu" then
          set the label of tRef to pParams[tKey]
          put the label of tRef into sSessions[tID]["snap"]["c"][tControl]["label"]
+      else if tKey begins with "l_" and sSessions[tID]["snap"]["c"][tControl]["list"] is true then
+         if pParams[tKey] is an integer then
+            set the hilitedLines of tRef to pParams[tKey]
+            put the hilitedLines of tRef into sSessions[tID]["snap"]["c"][tControl]["hilited"]
+         end if
       end if
       unlock messages
+      if tKey begins with "g_" and tKind is "datagrid" and pParams[tKey] is an integer then
+         -- the data grid's own script does this, so messages must be on
+         try
+            set the dgHilitedLines of tRef to pParams[tKey]
+            put the dgHilitedLines of tRef into sSessions[tID]["snap"]["c"][tControl]["hilited"]
+         end try
+      end if
    end repeat
 
    put pParams["id"] into tControl
    if pParams["msg"] is among the items of kEvents \
          and sSessions[tID]["snap"]["c"][tControl] is an array \
          and sSessions[tID]["snap"]["c"][tControl]["enabled"] then
+      put the long id of control id tControl of stack tStack into tRef
       set the defaultStack to tStack
-      if pParams["msg"] is "mouseUp" then
-         put 1 into tArgument
-      else if pParams["msg"] is "menuPick" then
-         put pParams["m_" & tControl] into tArgument
-      else if pParams["msg"] is "scrollbarDrag" then
-         put pParams["v_" & tControl] into tArgument
-      end if
+      -- a handler may stop for a web dialog; the session must outlive it
+      put true into sSessions[tID]["busy"]
       try
-         dispatch pParams["msg"] to control id tControl of stack tStack with tArgument
+         switch pParams["msg"]
+            case "mouseUp"
+               dispatch "mouseUp" to tRef with 1
+               break
+            case "menuPick"
+               dispatch "menuPick" to tRef with pParams["m_" & tControl]
+               break
+            case "scrollbarDrag"
+               dispatch "scrollbarDrag" to tRef with pParams["v_" & tControl]
+               break
+            case "linkClicked"
+               dispatch "linkClicked" to tRef with pParams["k_" & tControl]
+               break
+            case "listClick"
+               dispatch "selectionChanged" to tRef
+               dispatch "mouseUp" to tRef with 1
+               break
+            case "gridClick"
+               dispatch "selectionChanged" to tRef with pParams["g_" & tControl]
+               break
+            default
+               dispatch pParams["msg"] to tRef
+         end switch
       catch tError
          write "hxtWeb: script error in session" && tID & return & tError & return to stderr
       end try
+      if sSessions[tID] is an array then put false into sSessions[tID]["busy"]
    end if
    if sSessions[tID] is an array then flushSession tID
    sendResponse pSocket, "204 No Content", "text/plain", empty
 end handleEvent
 
 ------------------------------------------------------------------------
+-- Dialogs
+--
+-- The built-in answer and ask cannot reach a browser. Use these instead;
+-- the reply comes back in the result:
+--
+--    webAnswer "Delete this record?", "Cancel,Delete"
+--    if the result is "Delete" then ...
+--
+--    webAsk "Your name?", "Stam"
+--    put the result into tName      -- empty if cancelled
+--
+-- The handler stops until the user replies, as it would on the desktop.
+
+command webAnswer pPrompt, pButtons
+   if pButtons is empty then put "OK" into pButtons
+   return askBrowser("answer", pPrompt, pButtons, empty)
+end webAnswer
+
+command webAsk pPrompt, pDefault
+   return askBrowser("ask", pPrompt, "Cancel,OK", pDefault)
+end webAsk
+
+private function askBrowser pKind, pPrompt, pButtons, pDefault
+   local tID, tSerial, tButton, tList
+   put sessionOfTarget() into tID
+   if tID is empty or sSessions[tID]["socket"] is empty then return empty
+   flushSession tID
+   add 1 to sDialogSerial
+   put sDialogSerial into tSerial
+   put tSerial into sSessions[tID]["dialog"]
+   put empty into sSessions[tID]["reply"]
+   repeat for each item tButton in pButtons
+      put jsonString(word 1 to -1 of tButton) & comma after tList
+   end repeat
+   delete the last char of tList
+   pushMessage tID, "{" & quote & "t" & quote & ":" & quote & "dialog" & quote & "," & \
+         quote & "n" & quote & ":" & tSerial & "," & \
+         quote & "kind" & quote & ":" & jsonString(pKind) & "," & \
+         quote & "text" & quote & ":" & jsonString(pPrompt) & "," & \
+         quote & "value" & quote & ":" & jsonString(pDefault) & "," & \
+         quote & "buttons" & quote & ":[" & tList & "]}"
+   -- gives up if the browser goes away, so the handler is never stuck
+   wait until sSessions[tID]["dialog"] is not tSerial or sSessions[tID]["socket"] is empty with messages
+   if sSessions[tID] is not an array then return empty
+   return sSessions[tID]["reply"]
+end askBrowser
+
+-- The session whose stack holds the object that received the current message.
+private function sessionOfTarget
+   local tRef
+   put the long id of the target into tRef
+   -- ...of stack "hxtw12": the name is the last quoted item
+   set the itemDelimiter to quote
+   return sStackSessions[item -1 of tRef]
+end sessionOfTarget
+
+------------------------------------------------------------------------
 -- Snapshots
 
 private function takeSnapshot pStack
-   local tSnap, tCard, tRef, tID, tKind, tIndex, tProps
+   local tSnap, tCard, tRef, tID, tKind, tIndex, tProps, tGrid, tHaveGrids, tColumn, tColors
    put the long id of this card of stack pStack into tCard
+   put there is a stack "revDataGridLibrary" into tHaveGrids
    put the width of stack pStack into tSnap["w"]
    put the height of stack pStack into tSnap["h"]
-   put the effective backgroundColor of tCard into tSnap["bg"]
+   put ownColor(tCard, "backgroundColor", tColors) into tSnap["bg"]
    repeat with tIndex = 1 to the number of controls of tCard
       put the long id of control tIndex of tCard into tRef
+      -- a data grid is drawn as a table; the controls inside it are not sent
+      if tGrid is not empty and tRef ends with (" of " & tGrid) then next repeat
       put word 1 of tRef into tKind
       put the id of tRef into tID
       put tID & comma after tSnap["order"]
@@ -469,15 +575,43 @@ private function takeSnapshot pStack
             put the style of tRef into tProps["style"]
             put the hilite of tRef into tProps["hilite"]
             if tProps["style"] is "menu" then put the text of tRef into tProps["menu"]
-            addTextLook tRef, tProps
+            addTextLook tRef, tProps, tColors
+            break
+         case "group"
+            if tHaveGrids and the dgProps["control type"] of tRef is "Data Grid" and the dgProps["style"] of tRef is "table" then
+               put tRef into tGrid
+               put "datagrid" into tProps["kind"]
+               try
+                  put the dgProp["columns"] of tRef into tProps["columns"]
+                  repeat for each line tColumn in tProps["columns"]
+                     if the dgColumnLabel[tColumn] of tRef is empty then
+                        put tColumn & tab after tProps["labels"]
+                     else
+                        put the dgColumnLabel[tColumn] of tRef & tab after tProps["labels"]
+                     end if
+                  end repeat
+                  delete the last char of tProps["labels"]
+                  put the dgText of tRef into tProps["data"]
+                  put the dgHilitedLines of tRef into tProps["hilited"]
+               end try
+            end if
             break
          case "field"
-            put the text of tRef into tProps["text"]
             put the lockText of tRef into tProps["locked"]
+            put the vScrollbar of tRef into tProps["scroll"]
+            if the listBehavior of tRef then
+               put true into tProps["list"]
+               put the text of tRef into tProps["text"]
+               put the hilitedLines of tRef into tProps["hilited"]
+            else if tProps["locked"] then
+               put the htmlText of tRef into tProps["html"]
+            else
+               put the text of tRef into tProps["text"]
+            end if
             put the opaque of tRef into tProps["opaque"]
             put the showBorder of tRef into tProps["border"]
-            put the effective backgroundColor of tRef into tProps["bg"]
-            addTextLook tRef, tProps
+            put ownColor(tRef, "backgroundColor", tColors) into tProps["bg"]
+            addTextLook tRef, tProps, tColors
             break
          case "scrollbar"
             put the style of tRef into tProps["style"]
@@ -489,8 +623,13 @@ private function takeSnapshot pStack
             put the style of tRef into tProps["style"]
             put the lineSize of tRef into tProps["line"]
             put the opaque of tRef into tProps["opaque"]
-            put the effective foregroundColor of tRef into tProps["color"]
-            put the effective backgroundColor of tRef into tProps["bg"]
+            put ownColor(tRef, "foregroundColor", tColors) into tProps["color"]
+            put ownColor(tRef, "backgroundColor", tColors) into tProps["bg"]
+            if tProps["style"] is not among the items of "rectangle,roundrect,oval" then
+               try
+                  put the effective points of tRef into tProps["points"]
+               end try
+            end if
             break
       end switch
       put tProps into tSnap["c"][tID]
@@ -500,12 +639,32 @@ private function takeSnapshot pStack
    return tSnap
 end takeSnapshot
 
-private command addTextLook pRef, @xProps
-   put the effective foregroundColor of pRef into xProps["color"]
+private command addTextLook pRef, @xProps, @xColors
+   put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]
    put the effective textSize of pRef into xProps["size"]
    put the effective textStyle of pRef into xProps["textstyle"]
    put the textAlign of pRef into xProps["align"]
 end addTextLook
+
+-- The colour the stack's author set on a control or on something that
+-- contains it. Colours that come from the server's own system theme are
+-- left out: the page should not turn dark because the server's desktop is.
+private function ownColor pRef, pProp, @xCache
+   local tValue, tOwner
+   if pProp is "foregroundColor" then
+      put the foregroundColor of pRef into tValue
+   else
+      put the backgroundColor of pRef into tValue
+   end if
+   if tValue is not empty then return tValue
+   if word 1 of pRef is "stack" then return empty
+   put the long id of the owner of pRef into tOwner
+   if tOwner is empty then return empty
+   if xCache[pProp][tOwner] is empty then
+      put "." & ownColor(tOwner, pProp, xCache) into xCache[pProp][tOwner]
+   end if
+   return char 2 to -1 of xCache[pProp][tOwner]
+end ownColor
 
 private function initJSON pSnap
    local tJSON, tID
