@@ -1,0 +1,4 @@
+.linux-engine/
+.DS_Store
+*.log
+*.pid

@@ -1,0 +1,108 @@
+script "hxtWebDemo"
+/*
+Runs the hxtWeb slice headless:
+
+   <engine> -ui demo.hyperxtalkscript
+
+Environment:
+   HXTWEB_PORT    port to listen on (default 8765)
+   HXTWEB_STACK   path of a stack file to serve instead of the built-in demo
+   HXTWEB_BENCH   clone the stack this many times, print the cost, and quit
+*/
+
+on startup
+   local tFolder, tTemplate, tPort, tError
+   try
+      set the itemDelimiter to slash
+      put item 1 to -2 of the effective filename of me into tFolder
+      start using stack (tFolder & "/hxtweb.hyperxtalkscript")
+
+      if $HXTWEB_STACK is not empty then
+         lock messages
+         put the short name of stack $HXTWEB_STACK into tTemplate
+         unlock messages
+      else
+         buildDemo
+         put "hxtWebTemplate" into tTemplate
+      end if
+
+      if $HXTWEB_BENCH is not empty then
+         get hxtWebBenchmark(tTemplate, $HXTWEB_BENCH)
+         set the itemDelimiter to comma
+         write $HXTWEB_BENCH && "clones of" && tTemplate & ":" && item 1 of it && "ms," && item 2 of it && "KB" & return to stdout
+         quit
+      end if
+
+      put $HXTWEB_PORT into tPort
+      if tPort is empty then put 8765 into tPort
+      hxtWebStart tTemplate, tPort
+      if the result is not empty then throw the result
+      write "hxtWeb: serving" && tTemplate && "on http://localhost:" & tPort & "/" & return to stdout
+   catch tError
+      write "hxtWeb: " & tError & return to stderr
+      quit 1
+   end try
+end startup
+
+private command buildDemo
+   local tGreet, tClock
+
+   put "local sCount" & return & \
+         "on mouseUp" & return & \
+         "   local tText" & return & \
+         "   add 1 to sCount" & return & \
+         "   put " & quote & "Hello, " & quote & " & field " & quote & "name" & quote & " & " & quote & "!" & quote & " into tText" & return & \
+         "   if the hilite of button " & quote & "Shout" & quote & " then put toUpper(tText) into tText" & return & \
+         "   put tText into field " & quote & "out" & quote & return & \
+         "   set the label of me to " & quote & "Greet (" & quote & " & sCount & " & quote & ")" & quote & return & \
+         "end mouseUp" into tGreet
+
+   put "local sRunning" & return & \
+         "on mouseUp" & return & \
+         "   put not (sRunning is true) into sRunning" & return & \
+         "   if sRunning then" & return & \
+         "      set the label of me to " & quote & "Stop clock" & quote & return & \
+         "      updateClock" & return & \
+         "   else" & return & \
+         "      set the label of me to " & quote & "Start clock" & quote & return & \
+         "   end if" & return & \
+         "end mouseUp" & return & \
+         "on updateClock" & return & \
+         "   if sRunning is not true then exit updateClock" & return & \
+         "   put the long time into field " & quote & "clock" & quote & return & \
+         "   send " & quote & "updateClock" & quote & " to me in 1 second" & return & \
+         "end updateClock" into tClock
+
+   lock messages
+   create invisible stack "hxtWebTemplate"
+   set the title of stack "hxtWebTemplate" to "hxtWeb demo"
+   set the width of stack "hxtWebTemplate" to 420
+   set the height of stack "hxtWebTemplate" to 210
+   set the defaultStack to "hxtWebTemplate"
+
+   create field "name"
+   set the rect of field "name" to 20,20,280,46
+   set the text of field "name" to "world"
+
+   create button "Greet"
+   set the rect of button "Greet" to 290,20,400,46
+   set the script of button "Greet" to tGreet
+
+   create button "Shout"
+   set the style of button "Shout" to "checkbox"
+   set the rect of button "Shout" to 20,56,200,78
+
+   create field "out"
+   set the lockText of field "out" to true
+   set the rect of field "out" to 20,88,400,140
+
+   create button "Clock"
+   set the label of button "Clock" to "Start clock"
+   set the rect of button "Clock" to 20,160,140,186
+   set the script of button "Clock" to tClock
+
+   create field "clock"
+   set the lockText of field "clock" to true
+   set the rect of field "clock" to 150,160,400,186
+   unlock messages
+end buildDemo

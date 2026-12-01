@@ -1,0 +1,423 @@
+script "hxtWeb"
+/*
+hxtWeb: proof-of-concept slice.
+
+Serves a stack to web browsers from one long-running engine. Every page
+load gets its own invisible clone of the template stack (a session).
+Browser events are dispatched to the matching control in that clone, and
+whatever the script changed is pushed back over Server-Sent Events.
+
+   start using stack ".../hxtweb.hyperxtalkscript"
+   hxtWebStart "MyStack", 8765
+
+Nothing here is hardened: no TLS, no authentication, no request limits.
+*/
+
+constant kSweepMilliseconds = 200
+constant kIdleSeconds = 30
+constant kEvents = "mouseUp,closeField"
+
+local sTemplate      -- short name of the stack that sessions are cloned from
+local sFolder        -- folder holding hxtweb.js
+local sSessions      -- [id]["stack"], ["snap"], ["socket"], ["seen"]
+local sRequests      -- [socket]["method"], ["path"], ["query"]
+local sStreams       -- [socket] = session id, for open event streams
+local sSerial
+
+------------------------------------------------------------------------
+-- Public
+
+command hxtWebStart pTemplate, pPort
+   if there is not a stack pTemplate then
+      return "no such stack:" && pTemplate for error
+   end if
+   put the short name of stack pTemplate into sTemplate
+   set the itemDelimiter to slash
+   put item 1 to -2 of the effective filename of me into sFolder
+   accept connections on port pPort with message "hxtwConnection"
+   if the result is not empty then
+      return the result for error
+   end if
+   send "hxtwSweep" to me in kSweepMilliseconds milliseconds
+   return empty for value
+end hxtWebStart
+
+function hxtWebSessionCount
+   return the number of elements in sSessions
+end hxtWebSessionCount
+
+-- Clones the template pCount times; returns "milliseconds,kilobytes" used.
+function hxtWebBenchmark pTemplate, pCount
+   local tStart, tBefore, tNames
+   put the short name of stack pTemplate into sTemplate
+   put residentKilobytes() into tBefore
+   put the milliseconds into tStart
+   repeat pCount times
+      put newSessionStack() & return after tNames
+   end repeat
+   return (the milliseconds - tStart) & comma & (residentKilobytes() - tBefore)
+end hxtWebBenchmark
+
+------------------------------------------------------------------------
+-- HTTP
+
+on hxtwConnection pSocket
+   read from socket pSocket until crlf & crlf with message "hxtwHeaders"
+end hxtwConnection
+
+on hxtwHeaders pSocket, pData
+   local tLength, tTarget
+   replace crlf with return in pData
+   put word 1 of line 1 of pData into sRequests[pSocket]["method"]
+   put word 2 of line 1 of pData into tTarget
+   set the itemDelimiter to "?"
+   put item 1 of tTarget into sRequests[pSocket]["path"]
+   put item 2 to -1 of tTarget into sRequests[pSocket]["query"]
+   put 0 into tLength
+   repeat for each line tHeader in pData
+      if tHeader begins with "Content-Length:" then
+         put word 2 of tHeader into tLength
+      end if
+   end repeat
+   if tLength is an integer and tLength > 0 and tLength < 1000000 then
+      read from socket pSocket for tLength with message "hxtwBody"
+   else
+      routeRequest pSocket, empty
+   end if
+end hxtwHeaders
+
+on hxtwBody pSocket, pData
+   routeRequest pSocket, pData
+end hxtwBody
+
+private command routeRequest pSocket, pBody
+   local tRequest, tID
+   put sRequests[pSocket] into tRequest
+   delete variable sRequests[pSocket]
+   switch tRequest["path"]
+      case "/"
+         put newSession() into tID
+         sendResponse pSocket, "200 OK", "text/html; charset=utf-8", textEncode(pageHTML(tID), "UTF-8")
+         break
+      case "/hxtweb.js"
+         sendResponse pSocket, "200 OK", "text/javascript; charset=utf-8", url ("binfile:" & sFolder & "/hxtweb.js")
+         break
+      case "/events"
+         openStream pSocket, parseParameters(tRequest["query"])
+         break
+      case "/event"
+         handleEvent pSocket, parseParameters(pBody)
+         break
+      default
+         sendResponse pSocket, "404 Not Found", "text/plain", "not found"
+   end switch
+end routeRequest
+
+private command sendResponse pSocket, pStatus, pType, pBody
+   write "HTTP/1.1" && pStatus & crlf & \
+         "Content-Type:" && pType & crlf & \
+         "Content-Length:" && the number of bytes in pBody & crlf & \
+         "Cache-Control: no-store" & crlf & \
+         "Connection: close" & crlf & crlf to socket pSocket
+   if pBody is empty then
+      close socket pSocket
+   else
+      write pBody to socket pSocket with message "hxtwWritten"
+   end if
+end sendResponse
+
+on hxtwWritten pSocket
+   close socket pSocket
+end hxtwWritten
+
+private function parseParameters pText
+   local tParams, tPair, tKey
+   set the itemDelimiter to "="
+   set the lineDelimiter to "&"
+   repeat for each line tPair in pText
+      put textDecode(urlDecode(item 1 of tPair), "UTF-8") into tKey
+      if tKey is empty then next repeat
+      put textDecode(urlDecode(item 2 to -1 of tPair), "UTF-8") into tParams[tKey]
+   end repeat
+   return tParams
+end parseParameters
+
+private function pageHTML pID
+   local tTitle
+   put the title of stack sSessions[pID]["stack"] into tTitle
+   if tTitle is empty then put sTemplate into tTitle
+   replace "&" with "&amp;" in tTitle
+   replace "<" with "&lt;" in tTitle
+   return "<!doctype html><html><head><meta charset=" & quote & "utf-8" & quote & ">" & \
+         "<meta name=" & quote & "viewport" & quote & " content=" & quote & "width=device-width, initial-scale=1" & quote & ">" & \
+         "<title>" & tTitle & "</title></head><body>" & \
+         "<div id=" & quote & "hxt-stage" & quote & "></div>" & \
+         "<script>window.HXT_SESSION=" & quote & pID & quote & ";</script>" & \
+         "<script src=" & quote & "/hxtweb.js" & quote & "></script></body></html>"
+end pageHTML
+
+------------------------------------------------------------------------
+-- Sessions
+
+private function newSessionStack
+   local tName
+   add 1 to sSerial
+   put "hxtw" & sSerial into tName
+   lock messages
+   clone invisible stack sTemplate
+   set the name of it to tName
+   unlock messages
+   return tName
+end newSessionStack
+
+private function newSession
+   local tID
+   put uuid() into tID
+   put newSessionStack() into sSessions[tID]["stack"]
+   put the seconds into sSessions[tID]["seen"]
+   return tID
+end newSession
+
+private command endSession pID
+   local tStack, tSocket
+   put sSessions[pID]["stack"] into tStack
+   put sSessions[pID]["socket"] into tSocket
+   if tSocket is not empty then
+      delete variable sStreams[tSocket]
+      close socket tSocket
+   end if
+   delete variable sSessions[pID]
+   if there is a stack tStack then
+      lock messages
+      delete stack tStack
+      unlock messages
+   end if
+end endSession
+
+private command openStream pSocket, pParams
+   local tID, tOld
+   put pParams["s"] into tID
+   if sSessions[tID] is not an array then
+      sendResponse pSocket, "410 Gone", "text/plain", "no such session"
+      exit openStream
+   end if
+   put sSessions[tID]["socket"] into tOld
+   if tOld is not empty then
+      delete variable sStreams[tOld]
+      close socket tOld
+   end if
+   write "HTTP/1.1 200 OK" & crlf & \
+         "Content-Type: text/event-stream" & crlf & \
+         "Cache-Control: no-cache" & crlf & \
+         "X-Accel-Buffering: no" & crlf & \
+         "Connection: keep-alive" & crlf & crlf to socket pSocket
+   put pSocket into sSessions[tID]["socket"]
+   put tID into sStreams[pSocket]
+   -- a pending read is what lets the engine notice the browser going away
+   read from socket pSocket with message "hxtwStreamData"
+   put takeSnapshot(sSessions[tID]["stack"]) into sSessions[tID]["snap"]
+   pushMessage tID, initJSON(sSessions[tID]["snap"])
+end openStream
+
+on hxtwStreamData pSocket
+   if sStreams[pSocket] is not empty then
+      read from socket pSocket with message "hxtwStreamData"
+   end if
+end hxtwStreamData
+
+on socketClosed pSocket
+   dropSocket pSocket
+end socketClosed
+
+on socketError pSocket
+   dropSocket pSocket
+end socketError
+
+on socketTimeout pSocket
+end socketTimeout
+
+private command dropSocket pSocket
+   local tID
+   delete variable sRequests[pSocket]
+   put sStreams[pSocket] into tID
+   if tID is empty then exit dropSocket
+   delete variable sStreams[pSocket]
+   if sSessions[tID]["socket"] is pSocket then
+      put empty into sSessions[tID]["socket"]
+      put the seconds into sSessions[tID]["seen"]
+   end if
+end dropSocket
+
+private command pushMessage pID, pJSON
+   local tSocket
+   put sSessions[pID]["socket"] into tSocket
+   if tSocket is empty then exit pushMessage
+   write textEncode("data: " & pJSON & return & return, "UTF-8") to socket tSocket
+end pushMessage
+
+-- Sends whatever changed in a session's stack since the last look.
+private command flushSession pID
+   local tOld, tNew, tJSON
+   put sSessions[pID]["snap"] into tOld
+   put takeSnapshot(sSessions[pID]["stack"]) into tNew
+   put tNew into sSessions[pID]["snap"]
+   if sSessions[pID]["socket"] is empty then exit flushSession
+   if ("x" & tOld["card"]) is not ("x" & tNew["card"]) or tOld["order"] is not tNew["order"] then
+      pushMessage pID, initJSON(tNew)
+   else
+      put diffJSON(tOld, tNew) into tJSON
+      if tJSON is not empty then pushMessage pID, tJSON
+   end if
+end flushSession
+
+-- Catches changes made outside a browser event (send in time, sockets...)
+-- and retires sessions whose browser has gone.
+on hxtwSweep
+   local tID, tNow, tError
+   put the seconds into tNow
+   repeat for each line tID in the keys of sSessions
+      if sSessions[tID]["socket"] is empty then
+         if tNow - sSessions[tID]["seen"] > kIdleSeconds then
+            endSession tID
+         end if
+      else
+         try
+            flushSession tID
+         catch tError
+         end try
+      end if
+   end repeat
+   send "hxtwSweep" to me in kSweepMilliseconds milliseconds
+end hxtwSweep
+
+------------------------------------------------------------------------
+-- Browser events
+
+private command handleEvent pSocket, pParams
+   local tID, tStack, tKey, tControl, tError
+   put pParams["s"] into tID
+   if sSessions[tID] is not an array then
+      sendResponse pSocket, "410 Gone", "text/plain", "no such session"
+      exit handleEvent
+   end if
+   put sSessions[tID]["stack"] into tStack
+   flushSession tID
+
+   -- what the user typed or ticked since the last event
+   repeat for each key tKey in pParams
+      put char 3 to -1 of tKey into tControl
+      if sSessions[tID]["snap"]["c"][tControl] is not an array then next repeat
+      if tKey begins with "f_" and sSessions[tID]["snap"]["c"][tControl]["kind"] is "field" then
+         set the text of control id tControl of stack tStack to pParams[tKey]
+      else if tKey begins with "h_" and sSessions[tID]["snap"]["c"][tControl]["kind"] is "button" then
+         set the hilite of control id tControl of stack tStack to (pParams[tKey] is "true")
+      end if
+   end repeat
+   put takeSnapshot(tStack) into sSessions[tID]["snap"]
+
+   put pParams["id"] into tControl
+   if pParams["msg"] is among the items of kEvents \
+         and sSessions[tID]["snap"]["c"][tControl] is an array \
+         and sSessions[tID]["snap"]["c"][tControl]["enabled"] then
+      set the defaultStack to tStack
+      try
+         dispatch pParams["msg"] to control id tControl of stack tStack with 1
+      catch tError
+         write "hxtWeb: script error in session" && tID & return & tError & return to stderr
+      end try
+   end if
+   if sSessions[tID] is an array then flushSession tID
+   sendResponse pSocket, "204 No Content", "text/plain", empty
+end handleEvent
+
+------------------------------------------------------------------------
+-- Snapshots
+
+private function takeSnapshot pStack
+   local tSnap, tCard, tRef, tID, tKind, tIndex, tLabel
+   put the long id of this card of stack pStack into tCard
+   put the id of tCard into tSnap["card"]
+   put the width of stack pStack into tSnap["w"]
+   put the height of stack pStack into tSnap["h"]
+   repeat with tIndex = 1 to the number of controls of tCard
+      put the long id of control tIndex of tCard into tRef
+      put word 1 of tRef into tKind
+      put the id of tRef into tID
+      put tID & comma after tSnap["order"]
+      put tKind into tSnap["c"][tID]["kind"]
+      put the rect of tRef into tSnap["c"][tID]["rect"]
+      put the effective visible of tRef into tSnap["c"][tID]["visible"]
+      put the enabled of tRef into tSnap["c"][tID]["enabled"]
+      switch tKind
+         case "button"
+            put the label of tRef into tLabel
+            if tLabel is empty then put the short name of tRef into tLabel
+            put tLabel into tSnap["c"][tID]["label"]
+            put the style of tRef into tSnap["c"][tID]["style"]
+            put the hilite of tRef into tSnap["c"][tID]["hilite"]
+            break
+         case "field"
+            put the text of tRef into tSnap["c"][tID]["text"]
+            put the lockText of tRef into tSnap["c"][tID]["locked"]
+            break
+      end switch
+   end repeat
+   return tSnap
+end takeSnapshot
+
+private function initJSON pSnap
+   local tJSON, tID
+   repeat for each item tID in pSnap["order"]
+      put controlJSON(tID, pSnap["c"][tID]) & comma after tJSON
+   end repeat
+   delete the last char of tJSON
+   return "{" & quote & "t" & quote & ":" & quote & "init" & quote & "," & \
+         quote & "w" & quote & ":" & pSnap["w"] & "," & \
+         quote & "h" & quote & ":" & pSnap["h"] & "," & \
+         quote & "c" & quote & ":[" & tJSON & "]}"
+end initJSON
+
+private function diffJSON pOld, pNew
+   local tJSON, tID, tProp, tChanged
+   repeat for each item tID in pNew["order"]
+      put empty into tChanged
+      repeat for each key tProp in pNew["c"][tID]
+         -- the "x" stops "1.0" = "1" and, with caseSensitive, "a" = "A"
+         set the caseSensitive to true
+         if ("x" & pNew["c"][tID][tProp]) is not ("x" & pOld["c"][tID][tProp]) then
+            put pNew["c"][tID][tProp] into tChanged[tProp]
+         end if
+      end repeat
+      if tChanged is an array then
+         put controlJSON(tID, tChanged) & comma after tJSON
+      end if
+   end repeat
+   if tJSON is empty then return empty
+   delete the last char of tJSON
+   return "{" & quote & "t" & quote & ":" & quote & "set" & quote & "," & \
+         quote & "c" & quote & ":[" & tJSON & "]}"
+end diffJSON
+
+private function controlJSON pID, pProps
+   local tJSON, tProp
+   put quote & "id" & quote & ":" & pID into tJSON
+   repeat for each key tProp in pProps
+      put comma & quote & tProp & quote & ":" & jsonString(pProps[tProp]) after tJSON
+   end repeat
+   return "{" & tJSON & "}"
+end controlJSON
+
+private function jsonString pText
+   local tSlash
+   put numToCodepoint(92) into tSlash
+   replace tSlash with tSlash & tSlash in pText
+   replace quote with tSlash & quote in pText
+   replace numToCodepoint(13) with tSlash & "r" in pText
+   replace numToCodepoint(10) with tSlash & "n" in pText
+   replace numToCodepoint(9) with tSlash & "t" in pText
+   return quote & pText & quote
+end jsonString
+
+private function residentKilobytes
+   return word 1 of shell("ps -o rss= -p" && the processID)
+end residentKilobytes
