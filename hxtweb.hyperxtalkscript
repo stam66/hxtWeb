@@ -17,6 +17,7 @@ constant kSweepMilliseconds = 100
 constant kBackgroundMilliseconds = 5
 constant kPumpMilliseconds = 5
 constant kIdleSeconds = 30
+constant kMaxSessions = 200
 constant kEvents = "mouseUp,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked"
 
 local sTemplate      -- short name of the stack that sessions are cloned from
@@ -36,6 +37,7 @@ local sCancelled     -- whether the last web dialog was cancelled
 local sRewrite       -- false turns off translating answer and ask
 local sGridTables    -- false: data grids are drawn from their own controls
 local sResize        -- "grip" (default), "window" or "none"
+local sMaxSessions   -- overrides kMaxSessions when set
 local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
@@ -183,6 +185,12 @@ private command routeRequest pSocket, pBody
    delete variable sRequests[pSocket]
    switch tRequest["path"]
       case "/"
+         if the number of elements in sSessions >= maxSessions() then
+            sendResponse pSocket, "503 Service Unavailable", "text/html; charset=utf-8", \
+                  "<!doctype html><meta charset=utf-8><title>Busy</title>" & \
+                  "<p style='font:15px system-ui;margin:3em'>This app is at its limit of visitors just now. Please try again in a minute.</p>"
+            break
+         end if
          put newSession() into tID
          sendResponse pSocket, "200 OK", "text/html; charset=utf-8", textEncode(pageHTML(tID), "UTF-8")
          break
@@ -329,8 +337,33 @@ private command openSession pID
       end try
       if sSessions[pID] is not an array then exit openSession
    end repeat
+   drawGrids sSessions[pID]["stack"]
    put false into sSessions[pID]["busy"]
 end openSession
+
+-- On the desktop a data grid draws its rows as its card opens. Headless it
+-- is never told to, so a grid whose rows were not saved with the stack
+-- would stay empty. This asks every grid on the current card to draw.
+-- (Table-style grids shown as HTML tables are drawn from their data and
+-- need nothing.)
+private command drawGrids pStack
+   local tGrids, tRef, tControl, tError
+   if there is not a stack "revDataGridLibrary" then exit drawGrids
+   repeat with tControl = 1 to the number of controls of this card of stack pStack
+      put the long id of control tControl of this card of stack pStack into tRef
+      if word 1 of tRef is not "group" then next repeat
+      if the dgProps["control type"] of tRef is not "Data Grid" then next repeat
+      if the dgProps["style"] of tRef is "table" and sGridTables is not false then next repeat
+      put tRef & return after tGrids
+   end repeat
+   set the defaultStack to pStack
+   repeat for each line tRef in tGrids
+      try
+         dispatch "ResetList" to tRef
+      catch tError
+      end try
+   end repeat
+end drawGrids
 
 private command endSession pID
    local tStack, tSocket
@@ -391,6 +424,11 @@ end socketError
 on socketTimeout pSocket
 end socketTimeout
 
+private function maxSessions
+   if sMaxSessions is a number then return sMaxSessions
+   return kMaxSessions
+end maxSessions
+
 private function idleSeconds
    if sIdleSeconds is a number then return sIdleSeconds
    return kIdleSeconds
@@ -450,6 +488,18 @@ end hxtwPump
 -- call to hxtWebChanged. Everything else gets a slow background check
 -- within a fixed time allowance.
 on hxtwSweep
+   local tError
+   -- Whatever goes wrong in one pass, the next must still be scheduled:
+   -- without the sweep nothing expires and no timer-driven change is sent.
+   try
+      sweepOnce
+   catch tError
+      write "hxtWeb: sweep failed" & return & tError & return to stderr
+   end try
+   send "hxtwSweep" to me in kSweepMilliseconds milliseconds
+end hxtwSweep
+
+private command sweepOnce
    local tID, tNow, tError
    put the seconds into tNow
    repeat for each line tID in the keys of sSessions
@@ -472,8 +522,7 @@ on hxtwSweep
    put empty into sDirty
    
    backgroundCheck
-   send "hxtwSweep" to me in kSweepMilliseconds milliseconds
-end hxtwSweep
+end sweepOnce
 
 -- Follows the messages waiting to be delivered to objects in session
 -- stacks. One that was waiting and no longer is has run (or was cancelled),
@@ -530,7 +579,7 @@ end backgroundCheck
 -- Browser events
 
 private command handleEvent pSocket, pParams
-   local tID, tStack, tKey, tControl, tError, tRef, tArgument, tKind, tGridBefore
+   local tID, tStack, tKey, tControl, tError, tRef, tArgument, tKind, tGridBefore, tCardBefore
    put pParams["s"] into tID
    if sSessions[tID] is not an array then
       sendResponse pSocket, "410 Gone", "text/plain", "no such session"
@@ -613,6 +662,7 @@ private command handleEvent pSocket, pParams
          and sSessions[tID]["snap"]["c"][tControl] is an array \
          and sSessions[tID]["snap"]["c"][tControl]["enabled"] then
       put the long id of control id tControl of stack tStack into tRef
+      put the id of this card of stack tStack into tCardBefore
       set the defaultStack to tStack
       -- a handler may stop for a web dialog; the session must outlive it
       put true into sSessions[tID]["busy"]
@@ -645,7 +695,11 @@ private command handleEvent pSocket, pParams
       catch tError
          write "hxtWeb: script error in session" && tID & return & tError & return to stderr
       end try
-      if sSessions[tID] is an array then put false into sSessions[tID]["busy"]
+      if sSessions[tID] is an array then
+         put false into sSessions[tID]["busy"]
+         -- the handler went to another card: its data grids have to draw
+         if the id of this card of stack tStack is not tCardBefore then drawGrids tStack
+      end if
    end if
    if sSessions[tID] is an array then flushSession tID
    watchPending
@@ -763,6 +817,13 @@ end webAnswerColor
 function isWebApp
    return sessionOfTarget() is not empty
 end isWebApp
+
+-- The most visitors served at once. Each one holds a copy of the stack in
+-- memory, so without a limit a flood of page loads could exhaust the
+-- server. Further visitors get a "busy" page until a session ends.
+command hxtWebSetMaxSessions pCount
+   put pCount into sMaxSessions
+end hxtWebSetMaxSessions
 
 -- How a resizable stack is resized in the browser:
 --   "grip"    it opens at its own size and has a corner to drag (default)

@@ -22,6 +22,7 @@ interface. Do not expose it to the internet.
 | `hxtweb.js` | The browser client, the same for every app |
 | `demo.hyperxtalkscript` | Builds a small demo stack and serves it |
 | `run-linux.sh` | Fetches a Linux engine and runs the demo on a server with no display |
+| `deploy.sh`, `deploy/` | Puts an app on a server: image, per-app containers, HTTPS front end |
 | `loadtest.js` | Simulates users clicking a button and reports response times (needs Node) |
 
 ## Running
@@ -53,6 +54,47 @@ font, even with `-ui`:
 
     apt install libx11-6 libxi6 libxext6 libxfixes3 libxinerama1 libxrender1 \
         libxcb-render0 libxcb-shm0 fontconfig-config fonts-dejavu-core
+
+## Deploying to a server
+
+One command puts an app on a Linux server and starts it, with HTTPS:
+
+    ./deploy.sh my-app user@my-server
+
+`my-app` is a folder holding:
+
+- the stack file;
+- `app.conf`, with at least `domain = myapp.example.com`;
+- `libs/`, only if the stack needs libraries from your own collection (a
+  script library is put in use automatically).
+
+The data grid library and the geometry manager are supplied automatically
+when the stack uses them. Other `app.conf` settings, all optional: `stack`
+(if the folder has more than one), `resize` (`grip`, `window` or `none`),
+`idle` (seconds a session outlives its browser) and `max_sessions` (visitors
+at once, default 200; the rest see a "busy" page).
+
+The server needs Docker and nothing else; the script says how to install it
+if it is missing. Point the domain's DNS at the server first and the
+certificate is obtained by itself. Deploying again replaces the app and
+restarts it. Several apps can share a server, each with its own folder name
+and domain.
+
+What it sets up, under `~/hxtweb` on the server:
+
+- one image holding a Linux HyperXTalk engine, the system libraries it needs
+  to start without a display, and hxtWeb;
+- one container per app, reachable only from inside the server;
+- one [Caddy](https://caddyserver.com) container in front, which gives each
+  app its address and certificate.
+
+To try it on your own machine: `./deploy.sh my-app --local`, with a domain
+such as `myapp.localhost` and `HXTWEB_HTTP_PORT=8088` if port 80 is taken,
+then open http://myapp.localhost:8088/. `docker compose -p hxtweb down`
+stops everything.
+
+Deploying to a remote server over SSH has not been tried yet; the local
+route runs the same server-side script.
 
 ## What is drawn
 
