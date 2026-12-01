@@ -8,6 +8,8 @@ Environment:
    HXTWEB_PORT    port to listen on (default 8765)
    HXTWEB_STACK   path of a stack file to serve instead of the built-in demo
    HXTWEB_BENCH   clone the stack this many times, print the cost, and quit
+   HXTWEB_IDLE    seconds a session is kept after its browser has gone (default 30)
+   HXTWEB_LOG     print a status line every this many seconds
 */
 
 on startup
@@ -29,10 +31,14 @@ on startup
       if $HXTWEB_BENCH is not empty then
          get hxtWebBenchmark(tTemplate, $HXTWEB_BENCH)
          set the itemDelimiter to comma
-         write $HXTWEB_BENCH && "clones of" && tTemplate & ":" && item 1 of it && "ms," && item 2 of it && "KB" & return to stdout
+         write tTemplate & " (" & item 5 of it & " controls on its card):" && $HXTWEB_BENCH && "clones in" && item 1 of it && "ms using" && item 2 of it && "KB;" && \
+               "one snapshot" && item 3 of it && "ms;" && item 4 of it && "KB still held after deleting them" & return to stdout
          quit
       end if
-
+      
+      if $HXTWEB_IDLE is not empty then hxtWebSetIdleSeconds $HXTWEB_IDLE
+      if $HXTWEB_LOG is not empty then send "logStatus" to me in $HXTWEB_LOG seconds
+      
       put $HXTWEB_PORT into tPort
       if tPort is empty then put 8765 into tPort
       hxtWebStart tTemplate, tPort
@@ -43,6 +49,11 @@ on startup
       quit 1
    end try
 end startup
+
+on logStatus
+   write "hxtWeb:" && hxtWebStatus() & return to stdout
+   send "logStatus" to me in $HXTWEB_LOG seconds
+end logStatus
 
 private command buildDemo
    local tGreet, tClock, tBusy, tWait

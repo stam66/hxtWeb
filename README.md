@@ -41,6 +41,8 @@ Environment variables:
 - `HXTWEB_PORT`: port to listen on (default 8765)
 - `HXTWEB_STACK`: path of a stack file to serve instead of the demo
 - `HXTWEB_BENCH`: clone the stack this many times, print the cost, and quit
+- `HXTWEB_IDLE`: seconds a session is kept after its browser has gone (default 30)
+- `HXTWEB_LOG`: print a status line (sessions, stacks, memory) every this many seconds
 
 On a Linux server the engine needs the X11 client libraries and at least one
 font, even with `-ui`:
@@ -73,8 +75,10 @@ fonts) comes through as plain text, and list fields cannot be clicked.
   equivalent yet. What it does to a headless server is untested; it may
   block every session.
 - Changes are found by comparing snapshots of each session's controls every
-  200 ms, and after each browser event.
-- Idle sessions are meant to be deleted after 30 seconds; this is unverified.
+  200 ms, and after each browser event. This is the main scaling limit: a
+  snapshot of a 135-control card takes about 9 ms, so each connected session
+  costs about 4% of a processor core even when nobody is doing anything.
+- A session is deleted 30 seconds after its browser has gone.
 - The server engine (`server-community`) accepts connections but never
   delivers the socket messages, so a `-ui` standalone engine is required.
 

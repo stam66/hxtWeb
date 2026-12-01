@@ -24,6 +24,7 @@ local sSessions      -- [id]["stack"], ["snap"], ["socket"], ["seen"]
 local sRequests      -- [socket]["method"], ["path"], ["query"]
 local sStreams       -- [socket] = session id, for open event streams
 local sSerial
+local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
 -- Public
@@ -48,16 +49,53 @@ function hxtWebSessionCount
    return the number of elements in sSessions
 end hxtWebSessionCount
 
--- Clones the template pCount times; returns "milliseconds,kilobytes" used.
+-- How long a session with no browser attached is kept.
+command hxtWebSetIdleSeconds pSeconds
+   put pSeconds into sIdleSeconds
+end hxtWebSetIdleSeconds
+
+-- One line for a log: sessions known, how many have a browser attached,
+-- session stacks actually in memory, and the engine's memory use.
+function hxtWebStatus
+   local tConnected, tID, tStacks, tName
+   put 0 into tConnected
+   repeat for each key tID in sSessions
+      if sSessions[tID]["socket"] is not empty then add 1 to tConnected
+   end repeat
+   put 0 into tStacks
+   repeat for each line tName in the mainStacks
+      if tName begins with "hxtw" and char 5 to -1 of tName is an integer then add 1 to tStacks
+   end repeat
+   return "sessions=" & the number of elements in sSessions && "connected=" & tConnected && \
+         "stacks=" & tStacks && "memoryKB=" & residentKilobytes()
+end hxtWebStatus
+
+-- Clones the template pCount times, times a snapshot, then deletes the
+-- clones. Returns: clone ms, KB used by the clones, ms per snapshot,
+-- KB still held after deleting them, controls on the card.
 function hxtWebBenchmark pTemplate, pCount
-   local tStart, tBefore, tNames
+   local tStart, tBefore, tNames, tName, tCloneMs, tCloneKB, tSnapMs
    put the short name of stack pTemplate into sTemplate
    put residentKilobytes() into tBefore
    put the milliseconds into tStart
    repeat pCount times
       put newSessionStack() & return after tNames
    end repeat
-   return (the milliseconds - tStart) & comma & (residentKilobytes() - tBefore)
+   put the milliseconds - tStart into tCloneMs
+   put residentKilobytes() - tBefore into tCloneKB
+   put the milliseconds into tStart
+   repeat 20 times
+      get takeSnapshot(line 1 of tNames)
+   end repeat
+   put (the milliseconds - tStart) / 20 into tSnapMs
+   lock messages
+   repeat for each line tName in tNames
+      delete stack tName
+   end repeat
+   unlock messages
+   get newSessionStack() -- cloning must still work after deleting
+   return tCloneMs & comma & tCloneKB & comma & tSnapMs & comma & (residentKilobytes() - tBefore) & comma & \
+         the number of controls of this card of stack sTemplate
 end hxtWebBenchmark
 
 ------------------------------------------------------------------------
@@ -269,6 +307,11 @@ end socketError
 on socketTimeout pSocket
 end socketTimeout
 
+private function idleSeconds
+   if sIdleSeconds is a number then return sIdleSeconds
+   return kIdleSeconds
+end idleSeconds
+
 private command dropSocket pSocket
    local tID
    delete variable sRequests[pSocket]
@@ -317,7 +360,7 @@ on hxtwSweep
    put the seconds into tNow
    repeat for each line tID in the keys of sSessions
       if sSessions[tID]["socket"] is empty then
-         if tNow - sSessions[tID]["seen"] > kIdleSeconds then
+         if tNow - sSessions[tID]["seen"] > idleSeconds() then
             endSession tID
          end if
       else
