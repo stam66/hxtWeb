@@ -24,16 +24,18 @@
     '#hxt-stage .hxt-check{display:flex;align-items:center;gap:6px}' +
     '#hxt-stage .hxt-check input{margin:0 0 0 2px}' +
     '#hxt-stage .hxt-graphic{pointer-events:none}' +
+    '#hxt-stage img.hxt-graphic{pointer-events:auto}' +
     '#hxt-stage svg.hxt-graphic{overflow:visible}' +
     '#hxt-stage .hxt-flat{background:none;border:none}' +
     '#hxt-stage textarea{resize:none}' +
     '#hxt-stage .hxt-list{overflow:auto;background:#fff;border:1px solid #b4b4b4;cursor:default;user-select:none}' +
     '#hxt-stage .hxt-list .hxt-row{padding:1px 6px;white-space:pre;min-height:1.2em}' +
-    '#hxt-stage .hxt-list .hxt-on{background:#2f6fdf;color:#fff}' +
+    '#hxt-stage .hxt-list .hxt-on{background:var(--hxt-hilite,#2f6fdf) !important;color:#fff}' +
     '#hxt-stage .hxt-list table{border-collapse:collapse;width:100%}' +
     '#hxt-stage .hxt-list th{position:sticky;top:0;background:#ececec;text-align:left;font-weight:600;' +
       'padding:2px 6px;border-bottom:1px solid #b4b4b4}' +
-    '#hxt-stage .hxt-list td{padding:2px 6px;white-space:pre;border-bottom:1px solid #eee}' +
+    '#hxt-stage .hxt-list table{table-layout:fixed}' +
+    '#hxt-stage .hxt-list td{padding:2px 6px;white-space:pre;overflow:hidden;text-overflow:ellipsis}' +
     'dialog.hxt-dialog{border:1px solid #b4b4b4;border-radius:8px;padding:18px 20px;min-width:260px;max-width:440px;' +
       'font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
     'dialog.hxt-dialog p{margin:0 0 14px;white-space:pre-wrap}' +
@@ -107,6 +109,7 @@
       var target = node.getAttribute('href') || node.getAttribute('name') || node.textContent;
       el.addEventListener('click', function (event) {
         event.preventDefault();
+        event.stopPropagation();
         dirty['k_' + id] = target;
         send(id, 'linkClicked');
       });
@@ -157,6 +160,8 @@
       el.addEventListener('change', function () {
         dirty['m_' + c.id] = el.value;
         send(c.id, 'menuPick');
+        // a pulldown goes back to showing its title, as on the desktop
+        if (entry.menumode !== 'option' && entry.menumode !== 'combobox') el.value = entry.label;
       });
     } else if (c.kind === 'button') {
       el = document.createElement('button');
@@ -179,13 +184,15 @@
         entry.typing = setTimeout(function () { send(c.id, 'textChanged'); }, 200);
       });
       el.addEventListener('change', function () { send(c.id, 'closeField'); });
-      if (el.tagName === 'INPUT') {
-        el.addEventListener('keydown', function (event) {
-          if (event.key !== 'Enter') return;
-          clearTimeout(entry.typing);
-          send(c.id, 'returnInField');
-        });
-      }
+      el.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter' || event.shiftKey) return;
+        // in a many-line field Return is the field's own business unless
+        // its script handles returnInField
+        if (el.tagName === 'TEXTAREA' && !entry.onreturn) return;
+        event.preventDefault();
+        clearTimeout(entry.typing);
+        send(c.id, 'returnInField');
+      });
     } else if (c.kind === 'field') {
       el = document.createElement('div');
       el.className = 'hxt-label';
@@ -206,6 +213,14 @@
     }
     el.classList.add('hxt-c');
     entry.el = el;
+    // On the desktop any control can be clicked, not just buttons: a locked
+    // field, an image, a filled shape. Their scripts get the click too.
+    if (!entry.input && !entry.list && c.kind !== 'group' && c.kind !== 'datagrid') {
+      el.addEventListener('click', function (event) {
+        event.stopPropagation();
+        send(c.id, 'mouseUp');
+      });
+    }
     return entry;
   }
 
@@ -253,18 +268,31 @@
   function grid(entry) {
     var table = entry.table;
     table.textContent = '';
-    var head = table.createTHead().insertRow();
-    (entry.labels || '').split('\t').forEach(function (label) {
-      var th = document.createElement('th');
-      th.textContent = label;
-      head.appendChild(th);
-    });
+    var widths = (entry.widths || '').split('\t');
+    if (entry.header !== 'false') {
+      var head = table.createTHead().insertRow();
+      (entry.labels || '').split('\t').forEach(function (label, at) {
+        var th = document.createElement('th');
+        th.textContent = label;
+        if (Number(widths[at]) > 0) th.style.width = widths[at] + 'px';
+        head.appendChild(th);
+      });
+    }
     var body = table.createTBody();
     if (!entry.data) return;
     entry.data.split('\n').forEach(function (line, index) {
       var row = body.insertRow();
       row.className = 'hxt-row';
-      line.split('\t').forEach(function (cell) { row.insertCell().textContent = cell; });
+      if (Number(entry.rowheight) > 0) row.style.height = entry.rowheight + 'px';
+      var shade = entry.alternate !== 'false' && index % 2 ? entry.altcolor : entry.rowcolor;
+      row.style.background = colour(shade);
+      line.split('\t').forEach(function (cell, at) {
+        var td = row.insertCell();
+        td.textContent = cell;
+        if (Number(widths[at]) > 0) {
+          td.style.width = td.style.maxWidth = widths[at] + 'px';
+        }
+      });
       row.addEventListener('click', function () {
         mark(entry, String(index + 1));
         dirty['g_' + entry.id] = index + 1;
@@ -324,11 +352,33 @@
       if (entry.text) entry.text.textContent = c.label;
       entry.label = c.label;
     }
+    if (c.menumode !== undefined) entry.menumode = c.menumode;
+    if (c.onreturn !== undefined) entry.onreturn = c.onreturn === 'true';
     if (c.menu !== undefined && el.tagName === 'SELECT') {
       el.textContent = '';
+      // The engine's menu text has its own markup: "-" is a divider, a
+      // leading "(" disables an item, "\(" is a real bracket, "!c" and
+      // friends are tick marks, and tabs indent a submenu. What a script
+      // gets in menuPick is the plain item text.
       c.menu.split('\n').forEach(function (line) {
         var option = document.createElement('option');
-        option.textContent = line;
+        var depth = line.match(/^\t*/)[0].length;
+        var text = line.slice(depth);
+        var ticked = /^!c/.test(text);
+        text = text.replace(/^![cnru]/, '');
+        if (text === '-') {
+          option.disabled = true;
+          option.textContent = '──────────';
+        } else {
+          if (text.charAt(0) === '(') {
+            option.disabled = true;
+            text = text.slice(1);
+          } else if (text.slice(0, 2) === '\\(') {
+            text = text.slice(1);
+          }
+          option.value = text;
+          option.textContent = (ticked ? '✓ ' : '') + new Array(depth + 1).join('\u2003') + text;
+        }
         el.appendChild(option);
       });
     }
@@ -360,9 +410,13 @@
       }
       if (c.hilited !== undefined) mark(entry, c.hilited);
     } else if (entry.kind === 'datagrid') {
-      if (c.labels !== undefined) entry.labels = c.labels;
-      if (c.data !== undefined) entry.data = c.data;
-      if (c.labels !== undefined || c.data !== undefined) {
+      ['labels', 'data', 'widths', 'header', 'rowheight', 'rowcolor', 'altcolor', 'alternate'].forEach(function (key) {
+        if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }
+      });
+      if (c.hilitecolor !== undefined) el.style.setProperty('--hxt-hilite', colour(c.hilitecolor) || '');
+      if (c.color !== undefined) el.style.color = colour(c.color);
+      if (entry.redraw) {
+        entry.redraw = false;
         grid(entry);
         mark(entry, entry.hilited);
       }
@@ -396,6 +450,9 @@
       el.style.whiteSpace = c.nowrap === 'true' ? 'pre' : '';
     }
     if (c.tabs !== undefined) el.style.tabSize = Number(c.tabs) > 0 ? c.tabs + 'px' : '';
+    if (entry.kind === 'button' && c.bg !== undefined && el.tagName === 'SELECT') {
+      el.style.background = colour(c.bg);
+    }
     if (entry.kind === 'button' && c.bg !== undefined && el.tagName === 'BUTTON') {
       // a button its author coloured loses the browser's own button look
       el.style.background = colour(c.bg);
@@ -428,6 +485,8 @@
       if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
       if (c.bg !== undefined) entry.bg = c.bg;
       if (c.points !== undefined) entry.points = c.points;
+      // an unfilled shape lets clicks through to whatever is under it
+      el.style.pointerEvents = entry.opaque ? 'auto' : '';
       if (entry.svg) {
         draw(entry);
       } else {
@@ -504,6 +563,29 @@
     box.showModal();
     (input || box.dialogDefault).focus();
   }
+
+  // The mouse wheel over a group that has its own scrollbar (a data grid,
+  // a scrolling group) moves that scrollbar, as it would on the desktop.
+  var wheelTimer = null;
+  stage.addEventListener('wheel', function (event) {
+    var group = event.target.closest ? event.target.closest('.hxt-group') : null;
+    while (group) {
+      var bar = null;
+      Array.prototype.forEach.call(group.children, function (child) {
+        if (child.type === 'range' && child.style.writingMode && child.style.visibility !== 'hidden') bar = child;
+      });
+      if (bar) {
+        var value = Math.max(Number(bar.min), Math.min(Number(bar.max), Number(bar.value) + event.deltaY));
+        if (value === Number(bar.value)) return;
+        event.preventDefault();
+        bar.value = value;
+        clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(function () { bar.dispatchEvent(new Event('change')); }, 60);
+        return;
+      }
+      group = group.parentElement.closest('.hxt-group');
+    }
+  }, { passive: false });
 
   var stream = new EventSource('/events?s=' + encodeURIComponent(session));
   var failures = 0;

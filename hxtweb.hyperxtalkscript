@@ -34,6 +34,7 @@ local sCredit        -- background-check time not yet spent, in ms
 local sQueue         -- sessions still to visit in this background round
 local sCancelled     -- whether the last web dialog was cancelled
 local sRewrite       -- false turns off translating answer and ask
+local sGridTables    -- false: data grids are drawn from their own controls
 local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
@@ -86,6 +87,13 @@ end hxtWebChanged
 command hxtWebSetBackgroundMilliseconds pMilliseconds
    put pMilliseconds into sBackground
 end hxtWebSetBackgroundMilliseconds
+
+-- Stacks laid out with the IDE's geometry manager call this as they open.
+-- A web page is drawn at the stack's own size and is never resized, so
+-- there is nothing to do. If the real geometry library is loaded after this
+-- one, its handler runs instead.
+on revUpdateGeometry
+end revUpdateGeometry
 
 -- How long a session with no browser attached is kept.
 command hxtWebSetIdleSeconds pSeconds
@@ -292,16 +300,27 @@ private function newSession
    return tID
 end newSession
 
--- A new session's stack gets the messages it would get when opened on the
--- desktop, so start-up code (start using a library, filling in fields) runs
--- once for each visitor. Nothing is sent when a session ends: closeStack
--- handlers written for the desktop often quit, which would stop the server.
+-- A new session's stack is opened, invisibly, and sent the messages it
+-- would get when opened on the desktop, so start-up code (start using a
+-- library, filling in fields) runs once for each visitor. A headless engine
+-- sends none of them by itself. Being open also matters to libraries: the
+-- data grid only lays out its rows in an open stack. Nothing is sent when a
+-- session ends: closeStack handlers written for the desktop often quit,
+-- which would stop the server.
 private command openSession pID
    local tCard, tMessage, tError
-   put the long id of this card of stack sSessions[pID]["stack"] into tCard
-   set the defaultStack to sSessions[pID]["stack"]
    put true into sSessions[pID]["busy"]
+   try
+      lock messages
+      go invisible stack sSessions[pID]["stack"]
+      unlock messages
+   catch tError
+      unlock messages
+      write "hxtWeb: could not open the stack for session" && pID & return & tError & return to stderr
+   end try
+   put the long id of this card of stack sSessions[pID]["stack"] into tCard
    repeat for each item tMessage in "preOpenStack,openStack,preOpenCard,openCard"
+      set the defaultStack to sSessions[pID]["stack"]
       try
          dispatch tMessage to tCard
       catch tError
@@ -507,7 +526,7 @@ end backgroundCheck
 -- Browser events
 
 private command handleEvent pSocket, pParams
-   local tID, tStack, tKey, tControl, tError, tRef, tArgument, tKind
+   local tID, tStack, tKey, tControl, tError, tRef, tArgument, tKind, tGridBefore
    put pParams["s"] into tID
    if sSessions[tID] is not an array then
       sendResponse pSocket, "410 Gone", "text/plain", "no such session"
@@ -554,8 +573,11 @@ private command handleEvent pSocket, pParams
             put the thumbPosition of tRef into sSessions[tID]["snap"]["c"][tControl]["value"]
          end if
       else if tKey begins with "m_" and sSessions[tID]["snap"]["c"][tControl]["style"] is "menu" then
-         set the label of tRef to pParams[tKey]
-         put the label of tRef into sSessions[tID]["snap"]["c"][tControl]["label"]
+         -- only an option menu shows the chosen item; a pulldown keeps its title
+         if the menuMode of tRef is among the items of "option,combobox" then
+            set the label of tRef to pParams[tKey]
+            put the label of tRef into sSessions[tID]["snap"]["c"][tControl]["label"]
+         end if
       else if tKey begins with "l_" and sSessions[tID]["snap"]["c"][tControl]["list"] is true then
          if pParams[tKey] is an integer then
             set the hilitedLines of tRef to pParams[tKey]
@@ -566,6 +588,7 @@ private command handleEvent pSocket, pParams
       if tKey begins with "g_" and tKind is "datagrid" and pParams[tKey] is an integer then
          -- the data grid's own script does this, so messages must be on
          try
+            put the dgHilitedIndexes of tRef into tGridBefore
             set the dgHilitedLines of tRef to pParams[tKey]
             put the dgHilitedLines of tRef into sSessions[tID]["snap"]["c"][tControl]["hilited"]
          end try
@@ -600,7 +623,8 @@ private command handleEvent pSocket, pParams
                dispatch "mouseUp" to tRef with 1
                break
             case "gridClick"
-               dispatch "selectionChanged" to tRef with pParams["g_" & tControl]
+               -- as the data grid sends it: the indexes now and before
+               dispatch "selectionChanged" to tRef with the dgHilitedIndexes of tRef, tGridBefore
                break
             default
                dispatch pParams["msg"] to tRef
@@ -698,6 +722,12 @@ end webAnswerColor
 function isWebApp
    return sessionOfTarget() is not empty
 end isWebApp
+
+-- Table-style data grids are normally redrawn as HTML tables. With this
+-- off, the controls the data grid library itself lays out are sent instead.
+command hxtWebSetGridTables pOn
+   put pOn into sGridTables
+end hxtWebSetGridTables
 
 command hxtWebSetTranslateDialogs pOn
    put pOn into sRewrite
@@ -941,7 +971,7 @@ end topOffset
 private function takeSnapshot pStack
    local tSnap, tCard, tRef, tID, tKind, tIndex, tProps, tGrid, tHaveGrids, tColumn, tColors
    put the long id of this card of stack pStack into tCard
-   put there is a stack "revDataGridLibrary" into tHaveGrids
+   put (there is a stack "revDataGridLibrary") and (sGridTables is not false) into tHaveGrids
    put the width of stack pStack into tSnap["w"]
    put the height of stack pStack into tSnap["h"]
    put ownColor(tCard, "backgroundColor", tColors) into tSnap["bg"]
@@ -968,7 +998,10 @@ private function takeSnapshot pStack
             end if
             put the style of tRef into tProps["style"]
             put the hilite of tRef into tProps["hilite"]
-            if tProps["style"] is "menu" then put the text of tRef into tProps["menu"]
+            if tProps["style"] is "menu" then
+               put the text of tRef into tProps["menu"]
+               put the menuMode of tRef into tProps["menumode"]
+            end if
             put the backgroundColor of tRef into tProps["bg"]
             addTextLook tRef, tProps, tColors
             break
@@ -980,17 +1013,7 @@ private function takeSnapshot pStack
                put tRef into tGrid
                put "datagrid" into tProps["kind"]
                try
-                  put the dgProp["columns"] of tRef into tProps["columns"]
-                  repeat for each line tColumn in tProps["columns"]
-                     if the dgColumnLabel[tColumn] of tRef is empty then
-                        put tColumn & tab after tProps["labels"]
-                     else
-                        put the dgColumnLabel[tColumn] of tRef & tab after tProps["labels"]
-                     end if
-                  end repeat
-                  delete the last char of tProps["labels"]
-                  put the dgText of tRef into tProps["data"]
-                  put the dgHilitedLines of tRef into tProps["hilited"]
+                  gridLook tRef, tProps
                end try
             end if
             break
@@ -1008,6 +1031,8 @@ private function takeSnapshot pStack
                put the htmlText of tRef into tProps["html"]
             else
                put the text of tRef into tProps["text"]
+               -- a field that handles Return itself gets no new line from it
+               put (the script of tRef contains "returnInField") into tProps["onreturn"]
             end if
             put the opaque of tRef into tProps["opaque"]
             put the showBorder of tRef into tProps["border"]
@@ -1039,6 +1064,45 @@ private function takeSnapshot pStack
    put the id of tCard & "|" & tSnap["w"] & "|" & tSnap["h"] & "|" & tSnap["bg"] & "|" & tSnap["order"] into tSnap["frame"]
    return tSnap
 end takeSnapshot
+
+-- What an HTML table needs to stand in for a table-style data grid: the
+-- visible columns, their headings and widths, the rows, and the colours.
+private command gridLook pRef, @xProps
+   local tColumn, tKeep, tPosition, tLine, tRow
+   put 0 into tPosition
+   repeat for each line tColumn in the dgProp["columns"] of pRef
+      add 1 to tPosition
+      if the dgColumnIsVisible[tColumn] of pRef is false then next repeat
+      put tPosition & comma after tKeep
+      if the dgColumnLabel[tColumn] of pRef is empty then
+         put tColumn & tab after xProps["labels"]
+      else
+         put the dgColumnLabel[tColumn] of pRef & tab after xProps["labels"]
+      end if
+      put the dgColumnWidth[tColumn] of pRef & tab after xProps["widths"]
+   end repeat
+   delete the last char of xProps["labels"]
+   delete the last char of xProps["widths"]
+   set the itemDelimiter to tab
+   repeat for each line tLine in the dgText of pRef
+      put empty into tRow
+      repeat for each word tPosition in replaceText(tKeep, comma, space)
+         put item tPosition of tLine & tab after tRow
+      end repeat
+      delete the last char of tRow
+      put tRow & return after xProps["data"]
+   end repeat
+   delete the last char of xProps["data"]
+   put the dgHilitedLines of pRef into xProps["hilited"]
+   put the dgProp["show header"] of pRef into xProps["header"]
+   put the dgProp["row height"] of pRef into xProps["rowheight"]
+   put the dgProp["row color"] of pRef into xProps["rowcolor"]
+   put the dgProp["alternate row color"] of pRef into xProps["altcolor"]
+   put the dgProp["alternate row colors"] of pRef into xProps["alternate"]
+   put the dgProp["hilite color"] of pRef into xProps["hilitecolor"]
+   put the dgProp["text color"] of pRef into xProps["color"]
+   put the effective textSize of pRef into xProps["size"]
+end gridLook
 
 private command addTextLook pRef, @xProps, @xColors
    put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]

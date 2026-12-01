@@ -59,23 +59,27 @@ font, even with `-ui`:
 |---|---|---|
 | Push button | button, in its own colour if it has one | `mouseDown`, then `mouseUp` |
 | Checkbox, radio button | checkbox, radio | `mouseUp` (radio buttons in a group clear each other) |
-| Option or pulldown menu | select | `menuPick` |
-| Editable field | input or textarea | `textChanged` when typing pauses, `returnInField` on Enter, `closeField` on leaving |
-| Locked field | styled text: bold, italic, colours, sizes, fonts, tab stops | `linkClicked` for a link in it |
+| Option or pulldown menu | select, in its own colour; dividers, disabled items and ticks shown | `menuPick` (a pulldown keeps its title) |
+| Editable field | input or textarea | `textChanged` when typing pauses, `returnInField` on Enter (in a many-line field only if its script handles it), `closeField` on leaving |
+| Locked field | styled text: bold, italic, colours, sizes, fonts, tab stops | `mouseDown`, `mouseUp`; `linkClicked` for a link in it |
 | List field | list with a highlighted line | `selectionChanged`, then `mouseUp` |
-| Data grid (table style) | table with a highlighted row | `selectionChanged` |
+| Data grid, table style | table: visible columns, widths, row colours | `selectionChanged`, with the selected and previous indexes |
+| Data grid, form style | the row controls the data grid lays out itself; its scrollbar and the mouse wheel scroll it | whatever the row controls handle |
 | Scrollbar, scale | slider | `scrollbarDrag` |
 | Progress scrollbar | progress bar | none |
 | Rectangle, round rectangle, oval | box | none |
 | Line, polygon, curve, regular polygon | drawn from its points | none |
-| Image | image | none |
+| Image, filled shape | image, shape | `mouseDown`, `mouseUp` |
 | Group | clips its contents | none |
 
 Only colours the stack's author set are sent. Colours that come from the
 server's own system theme (dark mode, for one) are left out.
 
-Not drawn: widgets. Form-style data grids, and editing in a data grid, are
-not supported; curves are drawn with straight segments.
+Not drawn: widgets. Editing a cell in a table-style data grid is not
+supported; curves are drawn with straight segments. Menu accelerators,
+mnemonics and tags (`/K`, `&`, `|tag`) are not interpreted.
+
+`go to card` works: the page is rebuilt with the new card.
 
 A data grid needs the data grid library in memory. A standalone built by the
 IDE carries it; when running a stack file directly, name the library in
@@ -83,9 +87,9 @@ IDE carries it; when running a stack file directly, name the library in
 
 ## When a session starts
 
-Each visitor's copy of the stack is sent `preOpenStack`, `openStack`,
-`preOpenCard` and `openCard`, as if it had just been opened on the desktop,
-so start-up code (`start using` a library, filling in fields) runs once per
+Each visitor's copy of the stack is opened invisibly and sent `preOpenStack`,
+`openStack`, `preOpenCard` and `openCard`, as if it had just been opened on
+the desktop, so start-up code (`start using` a library, filling in fields) runs once per
 visitor. Nothing is sent when a session ends: `closeStack` handlers written
 for the desktop often `quit`, which would stop the server.
 
@@ -93,6 +97,9 @@ Libraries the stack relies on must be loaded on the server too. The IDE
 loads these for you on the desktop; here, name them in `HXTWEB_LIBS`: library
 stacks (the data grid library), script libraries (also put in use) and
 compiled extension modules (`module.lcm`).
+
+`revUpdateGeometry` does nothing unless the IDE's geometry library is loaded:
+a page is drawn at the stack's own size and never resized.
 
 ## How changes reach the browser
 
