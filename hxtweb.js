@@ -13,8 +13,14 @@
 
   var style = document.createElement('style');
   style.textContent =
-    'body{margin:24px;background:#f3f3f3;font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
-    '#hxt-stage{position:relative;background:#ececec;border:1px solid #c8c8c8;border-radius:6px;overflow:hidden}' +
+    // The stack sits in the middle of the browser window. Auto margins do
+    // the centring, so a stack bigger than the window can still be scrolled
+    // to its top-left corner.
+    'html,body{height:100%}' +
+    'body{margin:0;padding:24px;box-sizing:border-box;display:flex;flex-direction:column;' +
+      'background:#f3f3f3;font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
+    'body>p{margin:0 auto 12px}' +
+    '#hxt-stage{margin:auto;flex:none;position:relative;background:#ececec;border:1px solid #c8c8c8;border-radius:6px;overflow:hidden}' +
     '#hxt-stage .hxt-c{position:absolute;box-sizing:border-box;margin:0;font-family:inherit;font-size:13px}' +
     '#hxt-stage .hxt-group{overflow:hidden;pointer-events:none}' +
     '#hxt-stage .hxt-group>.hxt-c{pointer-events:auto}' +
