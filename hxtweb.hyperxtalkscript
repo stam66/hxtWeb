@@ -14,6 +14,7 @@ Nothing here is hardened: no TLS, no authentication, no request limits.
 */
 
 constant kSweepMilliseconds = 200
+constant kPumpMilliseconds = 5
 constant kIdleSeconds = 30
 constant kEvents = "mouseUp,closeField,menuPick,scrollbarDrag"
 
@@ -39,6 +40,7 @@ command hxtWebStart pTemplate, pPort
       return the result for error
    end if
    send "hxtwSweep" to me in kSweepMilliseconds milliseconds
+   send "hxtwPump" to me in kPumpMilliseconds milliseconds
    return empty for value
 end hxtWebStart
 
@@ -300,6 +302,13 @@ private command flushSession pID
       if tJSON is not empty then pushMessage pID, tJSON
    end if
 end flushSession
+
+-- A headless engine only looks at its sockets when a message is due, so
+-- without this every step of a request waits for the next sweep and a
+-- single click takes a third of a second.
+on hxtwPump
+   send "hxtwPump" to me in kPumpMilliseconds milliseconds
+end hxtwPump
 
 -- Catches changes made outside a browser event (send in time, sockets...)
 -- and retires sessions whose browser has gone.

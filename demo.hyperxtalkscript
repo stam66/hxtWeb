@@ -45,7 +45,7 @@ on startup
 end startup
 
 private command buildDemo
-   local tGreet, tClock
+   local tGreet, tClock, tBusy, tWait
 
    put "local sCount" & return & \
          "on mouseUp" & return & \
@@ -73,11 +73,26 @@ private command buildDemo
          "   send " & quote & "updateClock" & quote & " to me in 1 second" & return & \
          "end updateClock" into tClock
 
+   -- Two deliberately slow handlers, for load testing: one keeps the engine
+   -- busy for 200 ms, the other waits 200 ms and lets other messages run.
+   put "on mouseUp" & return & \
+         "   local tStart" & return & \
+         "   put the milliseconds into tStart" & return & \
+         "   repeat until the milliseconds - tStart >= 200" & return & \
+         "   end repeat" & return & \
+         "   put " & quote & "Busy finished at " & quote & " & the long time into field " & quote & "out" & quote & return & \
+         "end mouseUp" into tBusy
+   
+   put "on mouseUp" & return & \
+         "   wait 200 milliseconds with messages" & return & \
+         "   put " & quote & "Wait finished at " & quote & " & the long time into field " & quote & "out" & quote & return & \
+         "end mouseUp" into tWait
+   
    lock messages
    create invisible stack "hxtWebTemplate"
    set the title of stack "hxtWebTemplate" to "hxtWeb demo"
    set the width of stack "hxtWebTemplate" to 420
-   set the height of stack "hxtWebTemplate" to 210
+   set the height of stack "hxtWebTemplate" to 246
    set the defaultStack to "hxtWebTemplate"
 
    create field "name"
@@ -104,5 +119,15 @@ private command buildDemo
    create field "clock"
    set the lockText of field "clock" to true
    set the rect of field "clock" to 150,160,400,186
+   
+   create button "Busy"
+   set the label of button "Busy" to "Busy 200 ms"
+   set the rect of button "Busy" to 20,200,140,226
+   set the script of button "Busy" to tBusy
+   
+   create button "Wait"
+   set the label of button "Wait" to "Wait 200 ms"
+   set the rect of button "Wait" to 150,200,270,226
+   set the script of button "Wait" to tWait
    unlock messages
 end buildDemo

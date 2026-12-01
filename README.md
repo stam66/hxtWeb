@@ -22,6 +22,7 @@ interface. Do not expose it to the internet.
 | `hxtweb.js` | The browser client, the same for every app |
 | `demo.hyperxtalkscript` | Builds a small demo stack and serves it |
 | `run-linux.sh` | Fetches a Linux engine and runs the demo on a server with no display |
+| `loadtest.js` | Simulates users clicking a button and reports response times (needs Node) |
 
 ## Running
 
@@ -76,3 +77,10 @@ fonts) comes through as plain text, and list fields cannot be clicked.
 - Idle sessions are meant to be deleted after 30 seconds; this is unverified.
 - The server engine (`server-community`) accepts connections but never
   delivers the socket messages, so a `-ui` standalone engine is required.
+
+## To do
+
+- Return to the controls that do not work yet, once the load and session
+  tests are done: data grids, styled text in fields, clickable list fields,
+  widgets, plain scrollbars, polygons and curves, and a web form of the
+  `answer` and `ask` dialogs.
