@@ -194,7 +194,7 @@ private command buildControlsDemo
    
    put "on mouseUp" & return & \
          "   webAnswer " & q("Delete everything?") & ", " & q("Cancel,Delete") & return & \
-         "   put " & q("You chose ") & " & the result into field " & q("status") & return & \
+         "   put " & q("You chose ") & " & the result & " & q(" (web app: ") & " & (the isWebApp of this stack is true) & " & q(", ") & " & isWebApp() & " & q(")") & " into field " & q("status") & return & \
          "end mouseUp" into tConfirm
    
    lock messages

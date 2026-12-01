@@ -96,17 +96,33 @@ idle users cost about 5% of a processor core in total, however many there
 are: measured with a 135-control stack, 20 and 100 idle users both used
 about 5%, where comparing every session five times a second used 59% for 20.
 
-## Dialogs
+## One code base for desktop and web
 
-The built-in `answer` and `ask` cannot reach a browser (on a headless engine
-they return at once without asking). Use these instead; the reply comes back
-in `the result`, and the handler waits for it as it would on the desktop:
+**Dialogs.** The built-in `answer` and `ask` cannot reach a browser (on a
+headless engine they return at once without asking). Use `webAnswer` and
+`webAsk` everywhere instead. In a web session they show a dialog in the
+browser; anywhere else they show the ordinary desktop dialog. Either way the
+reply comes back in `the result`, and the handler waits for it:
 
     webAnswer "Delete this record?", "Cancel,Delete"
     if the result is "Delete" then ...
 
     webAsk "Your name?", "Stam"
     put the result into tName      -- empty if cancelled
+
+On the desktop `webAnswer` passes up to four buttons to `answer`.
+
+**Anything else that differs.** Every session's stack has a custom property,
+`isWebApp`, set to true, so a script can branch without needing this library
+on the desktop:
+
+    if the isWebApp of this stack is true then
+       -- web only
+    else
+       launch url tLink
+    end if
+
+With the library loaded, the function `isWebApp()` gives the same answer.
 
 ## Known limits
 

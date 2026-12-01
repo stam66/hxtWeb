@@ -272,6 +272,9 @@ private function newSessionStack
    lock messages
    clone invisible stack sTemplate
    set the name of it to tName
+   -- lets the app's own scripts tell web from desktop:
+   --    if the isWebApp of this stack is true then ...
+   set the isWebApp of stack tName to true
    unlock messages
    return tName
 end newSessionStack
@@ -589,8 +592,9 @@ end handleEvent
 ------------------------------------------------------------------------
 -- Dialogs
 --
--- The built-in answer and ask cannot reach a browser. Use these instead;
--- the reply comes back in the result:
+-- The built-in answer and ask cannot reach a browser. Use these instead,
+-- on the desktop as well: outside a web session they show the ordinary
+-- dialog, so one script serves both. The reply comes back in the result:
 --
 --    webAnswer "Delete this record?", "Cancel,Delete"
 --    if the result is "Delete" then ...
@@ -602,12 +606,42 @@ end handleEvent
 
 command webAnswer pPrompt, pButtons
    if pButtons is empty then put "OK" into pButtons
-   return askBrowser("answer", pPrompt, pButtons, empty)
+   if sessionOfTarget() is not empty then
+      return askBrowser("answer", pPrompt, pButtons, empty)
+   end if
+   -- not a web session: the ordinary dialog, so one script serves both
+   switch the number of items in pButtons
+      case 1
+         answer pPrompt with word 1 to -1 of item 1 of pButtons
+         break
+      case 2
+         answer pPrompt with word 1 to -1 of item 1 of pButtons or word 1 to -1 of item 2 of pButtons
+         break
+      case 3
+         answer pPrompt with word 1 to -1 of item 1 of pButtons or word 1 to -1 of item 2 of pButtons \
+               or word 1 to -1 of item 3 of pButtons
+         break
+      default
+         answer pPrompt with word 1 to -1 of item 1 of pButtons or word 1 to -1 of item 2 of pButtons \
+               or word 1 to -1 of item 3 of pButtons or word 1 to -1 of item 4 of pButtons
+   end switch
+   return it
 end webAnswer
 
 command webAsk pPrompt, pDefault
-   return askBrowser("ask", pPrompt, "Cancel,OK", pDefault)
+   if sessionOfTarget() is not empty then
+      return askBrowser("ask", pPrompt, "Cancel,OK", pDefault)
+   end if
+   ask pPrompt with pDefault
+   if the result is "Cancel" then return empty
+   return it
 end webAsk
+
+-- True when the handler now running belongs to a web session. The same
+-- test without this library is: the isWebApp of this stack is true
+function isWebApp
+   return sessionOfTarget() is not empty
+end isWebApp
 
 private function askBrowser pKind, pPrompt, pButtons, pDefault
    local tID, tSerial, tButton, tList
