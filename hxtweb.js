@@ -172,8 +172,20 @@
       var rect = c.rect.split(',');
       el = document.createElement(rect[3] - rect[1] > 36 ? 'textarea' : 'input');
       entry.input = el;
-      el.addEventListener('input', function () { dirty['f_' + c.id] = el.value; });
+      // textChanged goes once typing pauses, not on every keystroke
+      el.addEventListener('input', function () {
+        dirty['f_' + c.id] = el.value;
+        clearTimeout(entry.typing);
+        entry.typing = setTimeout(function () { send(c.id, 'textChanged'); }, 200);
+      });
       el.addEventListener('change', function () { send(c.id, 'closeField'); });
+      if (el.tagName === 'INPUT') {
+        el.addEventListener('keydown', function (event) {
+          if (event.key !== 'Enter') return;
+          clearTimeout(entry.typing);
+          send(c.id, 'returnInField');
+        });
+      }
     } else if (c.kind === 'field') {
       el = document.createElement('div');
       el.className = 'hxt-label';
@@ -377,6 +389,28 @@
     if (entry.kind === 'field' || entry.kind === 'button') {
       if (c.color !== undefined) el.style.color = colour(c.color);
     }
+    if (c.font !== undefined) {
+      el.style.fontFamily = c.font && c.font.charAt(0) !== '(' ? JSON.stringify(c.font) + ',inherit' : '';
+    }
+    if (c.nowrap !== undefined && entry.kind === 'field' && !entry.input && !entry.list) {
+      el.style.whiteSpace = c.nowrap === 'true' ? 'pre' : '';
+    }
+    if (c.tabs !== undefined) el.style.tabSize = Number(c.tabs) > 0 ? c.tabs + 'px' : '';
+    if (entry.kind === 'button' && c.bg !== undefined && el.tagName === 'BUTTON') {
+      // a button its author coloured loses the browser's own button look
+      el.style.background = colour(c.bg);
+      el.style.border = colour(c.bg) ? '1px solid rgba(0,0,0,.35)' : '';
+      el.style.borderRadius = colour(c.bg) ? '4px' : '';
+    }
+    if (entry.kind === 'group') {
+      if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
+      if (c.bg !== undefined) entry.bg = c.bg;
+      el.style.background = entry.opaque ? colour(entry.bg) : '';
+      if (c.border !== undefined) el.style.border = c.border === 'true' ? '1px solid #b4b4b4' : '';
+    }
+    if (entry.kind === 'field' && entry.input) {
+      if (c.bg !== undefined) el.style.background = colour(c.bg);
+    }
     if (entry.kind === 'field' && !entry.input && !entry.list) {
       if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
       if (c.bg !== undefined) entry.bg = c.bg;
@@ -419,12 +453,28 @@
       input = document.createElement('input');
       input.value = message.value || '';
       box.appendChild(input);
+    } else if (message.kind === 'color') {
+      // the engine speaks "red,green,blue"; the browser's picker, #rrggbb
+      input = document.createElement('input');
+      input.type = 'color';
+      var parts = (message.value || '').split(',').map(Number);
+      if (parts.length === 3 && parts.every(function (n) { return n >= 0 && n <= 255; })) {
+        input.value = '#' + parts.map(function (n) { return ('0' + n.toString(16)).slice(-2); }).join('');
+      }
+      box.appendChild(input);
+    }
+    function typed() {
+      if (message.kind !== 'color') return input.value;
+      var hex = input.value;
+      return [1, 3, 5].map(function (at) { return parseInt(hex.substr(at, 2), 16); }).join(',');
     }
     var buttons = document.createElement('div');
     box.appendChild(buttons);
 
-    function reply(value) {
-      var body = new URLSearchParams({ s: session, msg: 'dialog', n: message.n, reply: value });
+    function reply(value, cancelled) {
+      var body = new URLSearchParams({
+        s: session, msg: 'dialog', n: message.n, reply: value, c: cancelled ? 1 : 0
+      });
       post(body).catch(function () {});
       box.close();
       box.remove();
@@ -434,8 +484,8 @@
       button.textContent = label;
       var last = index === message.buttons.length - 1;
       button.addEventListener('click', function () {
-        if (input) reply(last ? input.value : '');
-        else reply(label);
+        if (input) reply(last ? typed() : '', !last);
+        else reply(label, false);
       });
       buttons.appendChild(button);
       if (last) box.dialogDefault = button;
@@ -443,11 +493,11 @@
     // Escape must still send a reply, or the handler would wait for ever
     box.addEventListener('cancel', function (event) {
       event.preventDefault();
-      reply(input ? '' : message.buttons[0]);
+      reply(input ? '' : message.buttons[0], !!input);
     });
-    if (input) {
+    if (input && message.kind === 'ask') {
       input.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter') reply(input.value);
+        if (event.key === 'Enter') reply(input.value, false);
       });
     }
     document.body.appendChild(box);

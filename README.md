@@ -41,7 +41,7 @@ Environment variables:
 - `HXTWEB_PORT`: port to listen on (default 8765)
 - `HXTWEB_STACK`: path of a stack file to serve instead of the demo
 - `HXTWEB_DEMO`: `controls` serves a second built-in stack showing lists, styled text, shapes and dialogs
-- `HXTWEB_LIBS`: library stacks to load first, separated by colons
+- `HXTWEB_LIBS`: libraries to load first, separated by colons (see "When a session starts")
 - `HXTWEB_BENCH`: clone the stack this many times, print the cost, and quit
 - `HXTWEB_IDLE`: seconds a session is kept after its browser has gone (default 30)
 - `HXTWEB_BACKGROUND`: milliseconds per sweep for re-checking quiet sessions (default 5, 0 for off)
@@ -57,11 +57,11 @@ font, even with `-ui`:
 
 | Control | In the browser | Event sent to its script |
 |---|---|---|
-| Push button | button | `mouseUp` |
+| Push button | button, in its own colour if it has one | `mouseDown`, then `mouseUp` |
 | Checkbox, radio button | checkbox, radio | `mouseUp` (radio buttons in a group clear each other) |
 | Option or pulldown menu | select | `menuPick` |
-| Editable field | input or textarea | `closeField` |
-| Locked field | styled text: bold, italic, colours, sizes, fonts | `linkClicked` for a link in it |
+| Editable field | input or textarea | `textChanged` when typing pauses, `returnInField` on Enter, `closeField` on leaving |
+| Locked field | styled text: bold, italic, colours, sizes, fonts, tab stops | `linkClicked` for a link in it |
 | List field | list with a highlighted line | `selectionChanged`, then `mouseUp` |
 | Data grid (table style) | table with a highlighted row | `selectionChanged` |
 | Scrollbar, scale | slider | `scrollbarDrag` |
@@ -81,6 +81,19 @@ A data grid needs the data grid library in memory. A standalone built by the
 IDE carries it; when running a stack file directly, name the library in
 `HXTWEB_LIBS`.
 
+## When a session starts
+
+Each visitor's copy of the stack is sent `preOpenStack`, `openStack`,
+`preOpenCard` and `openCard`, as if it had just been opened on the desktop,
+so start-up code (`start using` a library, filling in fields) runs once per
+visitor. Nothing is sent when a session ends: `closeStack` handlers written
+for the desktop often `quit`, which would stop the server.
+
+Libraries the stack relies on must be loaded on the server too. The IDE
+loads these for you on the desktop; here, name them in `HXTWEB_LIBS`: library
+stacks (the data grid library), script libraries (also put in use) and
+compiled extension modules (`module.lcm`).
+
 ## How changes reach the browser
 
 A session's controls are compared with what its browser last saw, and the
@@ -98,19 +111,37 @@ about 5%, where comparing every session five times a second used 59% for 20.
 
 ## One code base for desktop and web
 
-**Dialogs.** The built-in `answer` and `ask` cannot reach a browser (on a
-headless engine they return at once without asking). Use `webAnswer` and
-`webAsk` everywhere instead. In a web session they show a dialog in the
-browser; anywhere else they show the ordinary desktop dialog. Either way the
-reply comes back in `the result`, and the handler waits for it:
+**Dialogs need no changes.** The built-in `answer` and `ask` cannot reach a
+browser (on a headless engine they return at once without asking). So when a
+stack is served, hxtWeb translates these statements in its scripts, in
+memory only; the stack file is never touched:
+
+| In the stack | Becomes | In the browser |
+|---|---|---|
+| `answer "Sure?" with "No" or "Yes"` | `webAnswer` | a dialog with those buttons |
+| `ask "Name?" with "Stam"` | `webAsk` | a dialog with a text box |
+| `answer color` | `webAnswerColor` | a colour picker |
+
+They report back as the built-ins do: the choice or text in `it`, and
+`the result` set to `Cancel` when `ask` or `answer color` is cancelled. The
+handler waits for the reply, as on the desktop. So this runs unchanged in
+both places:
+
+    ask "Your name?" with "Stam"
+    if the result is "Cancel" then exit mouseUp
+    put it into field "name"
+
+What the translation does not carry over: the dialog type (`information`,
+`question`...), `titled`, and `as sheet`. File, folder, printer and the other
+system dialogs are left alone, as they have no web form. A dialog statement
+assembled at run time with `do` is not seen. `hxtWebSetTranslateDialogs
+false` before `hxtWebStart` turns translation off.
+
+`webAnswer`, `webAsk` and `webAnswerColor` can also be called directly;
+outside a web session they show the ordinary desktop dialog:
 
     webAnswer "Delete this record?", "Cancel,Delete"
-    if the result is "Delete" then ...
-
-    webAsk "Your name?", "Stam"
-    put the result into tName      -- empty if cancelled
-
-On the desktop `webAnswer` passes up to four buttons to `answer`.
+    if it is "Delete" then ...
 
 **Anything else that differs.** Every session's stack has a custom property,
 `isWebApp`, set to true, so a script can branch without needing this library
@@ -138,5 +169,8 @@ With the library loaded, the function `isWebApp()` gives the same answer.
 
 ## To do
 
+- A proper colour picker. `answer color` currently shows the browser's own
+  colour control inside a dialog, which needs a second click to open and
+  looks different in every browser.
 - Widgets. A picture of each widget was tried as a fallback, but widgets
   draw blank in a headless engine.

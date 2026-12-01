@@ -17,7 +17,7 @@ constant kSweepMilliseconds = 100
 constant kBackgroundMilliseconds = 5
 constant kPumpMilliseconds = 5
 constant kIdleSeconds = 30
-constant kEvents = "mouseUp,closeField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked"
+constant kEvents = "mouseUp,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked"
 
 local sTemplate      -- short name of the stack that sessions are cloned from
 local sFolder        -- folder holding hxtweb.js
@@ -32,6 +32,8 @@ local sWatched       -- [pending message id] = the session it will run in
 local sBackground    -- overrides kBackgroundMilliseconds when set
 local sCredit        -- background-check time not yet spent, in ms
 local sQueue         -- sessions still to visit in this background round
+local sCancelled     -- whether the last web dialog was cancelled
+local sRewrite       -- false turns off translating answer and ask
 local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
@@ -44,6 +46,7 @@ command hxtWebStart pTemplate, pPort
    put the short name of stack pTemplate into sTemplate
    set the itemDelimiter to slash
    put item 1 to -2 of the effective filename of me into sFolder
+   if sRewrite is not false then translateDialogs sTemplate
    accept connections on port pPort with message "hxtwConnection"
    if the result is not empty then
       return the result for error
@@ -285,8 +288,29 @@ private function newSession
    put newSessionStack() into sSessions[tID]["stack"]
    put tID into sStackSessions[sSessions[tID]["stack"]]
    put the seconds into sSessions[tID]["seen"]
+   openSession tID
    return tID
 end newSession
+
+-- A new session's stack gets the messages it would get when opened on the
+-- desktop, so start-up code (start using a library, filling in fields) runs
+-- once for each visitor. Nothing is sent when a session ends: closeStack
+-- handlers written for the desktop often quit, which would stop the server.
+private command openSession pID
+   local tCard, tMessage, tError
+   put the long id of this card of stack sSessions[pID]["stack"] into tCard
+   set the defaultStack to sSessions[pID]["stack"]
+   put true into sSessions[pID]["busy"]
+   repeat for each item tMessage in "preOpenStack,openStack,preOpenCard,openCard"
+      try
+         dispatch tMessage to tCard
+      catch tError
+         write "hxtWeb:" && tMessage && "failed in session" && pID & return & tError & return to stderr
+      end try
+      if sSessions[pID] is not an array then exit openSession
+   end repeat
+   put false into sSessions[pID]["busy"]
+end openSession
 
 private command endSession pID
    local tStack, tSocket
@@ -495,6 +519,7 @@ private command handleEvent pSocket, pParams
       -- the answer to a webAnswer or webAsk that a handler is waiting on
       if pParams["n"] is sSessions[tID]["dialog"] then
          put pParams["reply"] into sSessions[tID]["reply"]
+         put (pParams["c"] is 1) into sSessions[tID]["cancelled"]
          put empty into sSessions[tID]["dialog"]
       end if
       sendResponse pSocket, "204 No Content", "text/plain", empty
@@ -558,6 +583,7 @@ private command handleEvent pSocket, pParams
       try
          switch pParams["msg"]
             case "mouseUp"
+               dispatch "mouseDown" to tRef with 1
                dispatch "mouseUp" to tRef with 1
                break
             case "menuPick"
@@ -592,24 +618,34 @@ end handleEvent
 ------------------------------------------------------------------------
 -- Dialogs
 --
--- The built-in answer and ask cannot reach a browser. Use these instead,
--- on the desktop as well: outside a web session they show the ordinary
--- dialog, so one script serves both. The reply comes back in the result:
+-- The built-in answer and ask cannot reach a browser. These can, and they
+-- report back the way the built-ins do, so the lines that follow need no
+-- change:
 --
 --    webAnswer "Delete this record?", "Cancel,Delete"
---    if the result is "Delete" then ...
+--    if it is "Delete" then ...
 --
 --    webAsk "Your name?", "Stam"
---    put the result into tName      -- empty if cancelled
+--    if the result is "Cancel" then exit mouseUp
+--    put it into tName
 --
--- The handler stops until the user replies, as it would on the desktop.
+--    webAnswerColor
+--    if the result is not "Cancel" then set the backgroundColor of me to it
+--
+-- Outside a web session they show the ordinary desktop dialog. The handler
+-- stops until the user replies, as it would on the desktop.
+--
+-- A stack does not have to call these itself: when a stack is served, plain
+-- answer, ask and answer color statements in its scripts are translated to
+-- them (in memory only; the stack file is never touched).
 
 command webAnswer pPrompt, pButtons
+   local tReply
    if pButtons is empty then put "OK" into pButtons
    if sessionOfTarget() is not empty then
-      return askBrowser("answer", pPrompt, pButtons, empty)
+      put askBrowser("answer", pPrompt, pButtons, empty) into tReply
+      return tReply for value
    end if
-   -- not a web session: the ordinary dialog, so one script serves both
    switch the number of items in pButtons
       case 1
          answer pPrompt with word 1 to -1 of item 1 of pButtons
@@ -625,17 +661,37 @@ command webAnswer pPrompt, pButtons
          answer pPrompt with word 1 to -1 of item 1 of pButtons or word 1 to -1 of item 2 of pButtons \
                or word 1 to -1 of item 3 of pButtons or word 1 to -1 of item 4 of pButtons
    end switch
-   return it
+   return it for value
 end webAnswer
 
 command webAsk pPrompt, pDefault
+   local tReply
    if sessionOfTarget() is not empty then
-      return askBrowser("ask", pPrompt, "Cancel,OK", pDefault)
+      put askBrowser("ask", pPrompt, "Cancel,OK", pDefault) into tReply
+      if sCancelled then return "Cancel" for error
+      return tReply for value
    end if
    ask pPrompt with pDefault
-   if the result is "Cancel" then return empty
-   return it
+   if the result is "Cancel" then return "Cancel" for error
+   return it for value
 end webAsk
+
+-- A colour picker; it is "red,green,blue".
+command webAnswerColor pDefault
+   local tReply
+   if sessionOfTarget() is not empty then
+      put askBrowser("color", empty, "Cancel,OK", pDefault) into tReply
+      if sCancelled then return "Cancel" for error
+      return tReply for value
+   end if
+   if pDefault is empty then
+      answer color
+   else
+      answer color with pDefault
+   end if
+   if the result is "Cancel" then return "Cancel" for error
+   return it for value
+end webAnswerColor
 
 -- True when the handler now running belongs to a web session. The same
 -- test without this library is: the isWebApp of this stack is true
@@ -643,8 +699,13 @@ function isWebApp
    return sessionOfTarget() is not empty
 end isWebApp
 
+command hxtWebSetTranslateDialogs pOn
+   put pOn into sRewrite
+end hxtWebSetTranslateDialogs
+
 private function askBrowser pKind, pPrompt, pButtons, pDefault
    local tID, tSerial, tButton, tList
+   put true into sCancelled
    put sessionOfTarget() into tID
    if tID is empty or sSessions[tID]["socket"] is empty then return empty
    flushSession tID
@@ -664,7 +725,8 @@ private function askBrowser pKind, pPrompt, pButtons, pDefault
          quote & "buttons" & quote & ":[" & tList & "]}"
    -- gives up if the browser goes away, so the handler is never stuck
    wait until sSessions[tID]["dialog"] is not tSerial or sSessions[tID]["socket"] is empty with messages
-   if sSessions[tID] is not an array then return empty
+   if sSessions[tID] is not an array or sSessions[tID]["socket"] is empty then return empty
+   put sSessions[tID]["cancelled"] is true into sCancelled
    return sSessions[tID]["reply"]
 end askBrowser
 
@@ -676,6 +738,202 @@ private function sessionOfTarget
    set the itemDelimiter to quote
    return sStackSessions[item -1 of tRef]
 end sessionOfTarget
+
+------------------------------------------------------------------------
+-- Translating answer and ask
+--
+-- Rewrites these statements in every script of the served stack and its
+-- substacks, in memory:
+--
+--    answer [type] prompt [with a or b ...]   ->  webAnswer (prompt), (a) & comma & (b)
+--    ask [type] [password] prompt [with def]  ->  webAsk (prompt), (def)
+--    answer color [with colour]               ->  webAnswerColor colour
+--
+-- "titled ..." and "as sheet" are dropped. File, folder, printer and the
+-- other system dialogs are left alone: they have no web form.
+
+private command translateDialogs pStack
+   local tStacks, tStack, tCard, tControl
+   put the short name of stack pStack & return & the substacks of stack pStack into tStacks
+   lock messages
+   repeat for each line tStack in tStacks
+      if tStack is empty then next repeat
+      translateObject the long id of stack tStack
+      repeat with tCard = 1 to the number of cards of stack tStack
+         translateObject the long id of card tCard of stack tStack
+         repeat with tControl = 1 to the number of controls of card tCard of stack tStack
+            translateObject the long id of control tControl of card tCard of stack tStack
+         end repeat
+      end repeat
+   end repeat
+   unlock messages
+end translateDialogs
+
+private command translateObject pRef
+   local tScript, tOut, tLine, tTrimmed, tRaw, tJoined, tNew, tError, tSlash
+   try
+      put the script of pRef into tScript
+   catch tError
+      exit translateObject
+   end try
+   if not (tScript contains "answer" or tScript contains "ask") then exit translateObject
+   put numToCodepoint(92) into tSlash
+   repeat for each line tLine in tScript
+      -- a statement may run over several lines, each ending in a backslash
+      put tLine & return after tRaw
+      put word 1 to -1 of tLine into tTrimmed
+      if tJoined is empty then
+         put tLine into tJoined
+      else
+         put space & tTrimmed after tJoined
+      end if
+      if char -1 of tTrimmed is tSlash then
+         put word 1 to -1 of tJoined into tTrimmed
+         put char 1 to (offset(char 1 of tTrimmed, tJoined) - 1) of tJoined & char 1 to -2 of tTrimmed into tJoined
+         next repeat
+      end if
+      put translateStatement(tJoined) into tNew
+      if tNew is empty then
+         put tRaw after tOut
+      else
+         put tNew & return after tOut
+      end if
+      put empty into tRaw
+      put empty into tJoined
+   end repeat
+   put tRaw after tOut
+   delete the last char of tOut
+   set the caseSensitive to true
+   if tOut is not tScript then set the script of pRef to tOut
+end translateObject
+
+-- Returns the translated statement, or empty if it is to be left as it is.
+private function translateStatement pText
+   local tBody, tNew
+   put word 1 to -1 of pText into tBody
+   if tBody is empty then return empty
+   put translateBody(tBody) into tNew
+   if tNew is empty then return empty
+   return char 1 to (offset(char 1 of tBody, pText) - 1) of pText & tNew
+end translateStatement
+
+private function translateBody pBody
+   local tAt, tHead, tRest, tFirst, tSecond, tNewFirst, tNewSecond
+   switch word 1 of pBody
+      case "answer"
+         return translateAnswer(pBody)
+      case "ask"
+         return translateAsk(pBody)
+      case "else"
+         put word 1 to -1 of (char 5 to -1 of pBody) into tRest
+         if tRest is empty then return empty
+         put translateBody(tRest) into tNewFirst
+         if tNewFirst is empty then return empty
+         return "else" && tNewFirst
+      case "if"
+         -- if ... then statement [else statement], all on one line
+         put topOffset(" then ", pBody & space) into tAt
+         if tAt is 0 then return empty
+         put char 1 to tAt + 4 of pBody into tHead
+         put word 1 to -1 of (char tAt + 6 to -1 of pBody) into tRest
+         if tRest is empty then return empty
+         put topOffset(" else ", tRest) into tAt
+         if tAt is 0 then
+            put translateBody(tRest) into tNewFirst
+            if tNewFirst is empty then return empty
+            return tHead && tNewFirst
+         end if
+         put word 1 to -1 of (char 1 to tAt - 1 of tRest) into tFirst
+         put word 1 to -1 of (char tAt + 6 to -1 of tRest) into tSecond
+         put translateBody(tFirst) into tNewFirst
+         put translateBody(tSecond) into tNewSecond
+         if tNewFirst is empty and tNewSecond is empty then return empty
+         if tNewFirst is empty then put tFirst into tNewFirst
+         if tNewSecond is empty then put tSecond into tNewSecond
+         return tHead && tNewFirst && "else" && tNewSecond
+   end switch
+   return empty
+end translateBody
+
+private function translateAnswer pBody
+   local tRest, tAt, tPrompt, tButtons, tList
+   put dialogArguments(pBody) into tRest
+   if word 1 of tRest is "color" then
+      put word 1 to -1 of (char 6 to -1 of tRest) into tRest
+      if word 1 of tRest is "with" then put word 1 to -1 of (char 5 to -1 of tRest) into tRest
+      if tRest is empty then return "webAnswerColor"
+      return "webAnswerColor (" & tRest & ")"
+   end if
+   if tRest is empty then return empty
+   if word 1 of tRest is among the items of "file,files,folder,folders,printer,page,effect,record" then return empty
+   put topOffset(" with ", tRest) into tAt
+   if tAt is 0 then return "webAnswer (" & tRest & ")"
+   put word 1 to -1 of (char 1 to tAt - 1 of tRest) into tPrompt
+   put char tAt + 6 to -1 of tRest into tButtons
+   repeat
+      put topOffset(" or ", tButtons) into tAt
+      if tAt is 0 then exit repeat
+      put "(" & word 1 to -1 of (char 1 to tAt - 1 of tButtons) & ") & comma & " after tList
+      put char tAt + 4 to -1 of tButtons into tButtons
+   end repeat
+   put "(" & word 1 to -1 of tButtons & ")" after tList
+   return "webAnswer (" & tPrompt & ")," && tList
+end translateAnswer
+
+private function translateAsk pBody
+   local tRest, tAt
+   put dialogArguments(pBody) into tRest
+   if tRest is empty or word 1 of tRest is "file" then return empty
+   if word 1 of tRest is "password" then
+      put word 1 to -1 of (char 9 to -1 of tRest) into tRest
+      if word 1 of tRest is "clear" then put word 1 to -1 of (char 6 to -1 of tRest) into tRest
+   end if
+   if tRest is empty then return empty
+   put topOffset(" with ", tRest) into tAt
+   if tAt is 0 then return "webAsk (" & tRest & ")"
+   return "webAsk (" & word 1 to -1 of (char 1 to tAt - 1 of tRest) & "), (" & word 1 to -1 of (char tAt + 6 to -1 of tRest) & ")"
+end translateAsk
+
+-- What follows "answer" or "ask", without the dialog type, a trailing
+-- comment, a title or "as sheet".
+private function dialogArguments pBody
+   local tRest, tCut, tAt
+   put word 1 to -1 of (char (the number of chars in word 1 of pBody + 1) to -1 of pBody) into tRest
+   repeat for each item tCut in " --, #, //, titled , as sheet"
+      put topOffset(tCut, tRest & space) into tAt
+      if tAt > 0 then put word 1 to -1 of (char 1 to tAt - 1 of tRest) into tRest
+   end repeat
+   if word 1 of tRest is among the items of "information,question,error,warning" then
+      put word 1 to -1 of (char (the number of chars in word 1 of tRest + 1) to -1 of tRest) into tRest
+   end if
+   return tRest
+end dialogArguments
+
+-- Where pNeedle first appears in pText outside quotes and brackets (0 if
+-- nowhere), so a word inside a string or an expression is not mistaken for
+-- part of the statement.
+private function topOffset pNeedle, pText
+   local tQuoted, tDepth, tLength, tAt, tChar
+   put the number of chars in pNeedle into tLength
+   put 0 into tDepth
+   put false into tQuoted
+   repeat with tAt = 1 to the number of chars in pText
+      put char tAt of pText into tChar
+      if not tQuoted and tDepth is 0 then
+         if char tAt to tAt + tLength - 1 of pText is pNeedle then return tAt
+      end if
+      if tChar is quote then
+         put not tQuoted into tQuoted
+      else if not tQuoted then
+         if tChar is "(" or tChar is "[" then
+            add 1 to tDepth
+         else if tChar is ")" or tChar is "]" then
+            subtract 1 from tDepth
+         end if
+      end if
+   end repeat
+   return 0
+end topOffset
 
 ------------------------------------------------------------------------
 -- Snapshots
@@ -704,14 +962,20 @@ private function takeSnapshot pStack
       end if
       switch tKind
          case "button"
-            put the label of tRef into tProps["label"]
-            if tProps["label"] is empty then put the short name of tRef into tProps["label"]
+            if the showName of tRef then
+               put the label of tRef into tProps["label"]
+               if tProps["label"] is empty then put the short name of tRef into tProps["label"]
+            end if
             put the style of tRef into tProps["style"]
             put the hilite of tRef into tProps["hilite"]
             if tProps["style"] is "menu" then put the text of tRef into tProps["menu"]
+            put the backgroundColor of tRef into tProps["bg"]
             addTextLook tRef, tProps, tColors
             break
          case "group"
+            put the opaque of tRef into tProps["opaque"]
+            put the backgroundColor of tRef into tProps["bg"]
+            put the showBorder of tRef into tProps["border"]
             if tHaveGrids and the dgProps["control type"] of tRef is "Data Grid" and the dgProps["style"] of tRef is "table" then
                put tRef into tGrid
                put "datagrid" into tProps["kind"]
@@ -731,7 +995,10 @@ private function takeSnapshot pStack
             end if
             break
          case "field"
+            put the textFont of tRef into tProps["font"]
+            put item 1 of the tabStops of tRef into tProps["tabs"]
             put the lockText of tRef into tProps["locked"]
+            put the dontWrap of tRef into tProps["nowrap"]
             put the vScrollbar of tRef into tProps["scroll"]
             if the listBehavior of tRef then
                put true into tProps["list"]

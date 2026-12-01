@@ -7,8 +7,9 @@ Runs the hxtWeb slice headless:
 Environment:
    HXTWEB_PORT    port to listen on (default 8765)
    HXTWEB_STACK   path of a stack file to serve instead of the built-in demo
-   HXTWEB_LIBS    library stacks to load first, separated by colons (for
-                  example the IDE's revdatagridlibrary.rev)
+   HXTWEB_LIBS    files to load first, separated by colons: library stacks
+                  (the IDE's revdatagridlibrary.rev), script libraries (put
+                  in use as well) and compiled extension modules (module.lcm)
    HXTWEB_DEMO    "controls" serves a second built-in stack: list field,
                   styled text, link, shapes, scrollbar and web dialogs
    HXTWEB_BENCH   clone the stack this many times, print the cost, and quit
@@ -29,9 +30,18 @@ on startup
       -- (a standalone built by the IDE carries these itself).
       set the itemDelimiter to ":"
       repeat for each item tLibrary in $HXTWEB_LIBS
-         lock messages
-         get the short name of stack tLibrary
-         unlock messages
+         if tLibrary ends with ".lcm" then
+            load extension from file tLibrary
+            if the result is not empty then
+               write "hxtWeb: could not load" && tLibrary & ":" && the result & return to stderr
+            end if
+         else
+            lock messages
+            get the short name of stack tLibrary
+            unlock messages
+            -- a script library has to be in use, not just in memory
+            if the scriptOnly of stack it then start using stack it
+         end if
       end repeat
       set the itemDelimiter to slash
       
@@ -169,7 +179,7 @@ end q
 
 -- A second demo: the control types beyond buttons and plain fields.
 private command buildControlsDemo
-   local tList, tLink, tDrag, tAsk, tConfirm
+   local tList, tLink, tDrag, tAsk, tConfirm, tColour
    
    put "on selectionChanged" & return & \
          "   put " & q("You chose ") & " & the hilitedText of me into field " & q("status") & return & \
@@ -183,19 +193,28 @@ private command buildControlsDemo
          "   put " & q("Scrollbar at ") & " & pValue into field " & q("status") & return & \
          "end scrollbarDrag" into tDrag
    
+   -- These three use the built-in answer and ask on purpose: hxtWeb
+   -- translates them when it serves the stack.
    put "on mouseUp" & return & \
-         "   webAsk " & q("What is your name?") & ", " & q("Stam") & return & \
-         "   if the result is empty then" & return & \
+         "   ask " & q("What is your name?") & " with " & q("Stam") & return & \
+         "   if the result is " & q("Cancel") & " then" & return & \
          "      put " & q("You cancelled.") & " into field " & q("status") & return & \
          "   else" & return & \
-         "      put " & q("Hello, ") & " & the result & " & q("!") & " into field " & q("status") & return & \
+         "      put " & q("Hello, ") & " & it & " & q("!") & " into field " & q("status") & return & \
          "   end if" & return & \
          "end mouseUp" into tAsk
    
    put "on mouseUp" & return & \
-         "   webAnswer " & q("Delete everything?") & ", " & q("Cancel,Delete") & return & \
-         "   put " & q("You chose ") & " & the result & " & q(" (web app: ") & " & (the isWebApp of this stack is true) & " & q(", ") & " & isWebApp() & " & q(")") & " into field " & q("status") & return & \
+         "   answer question " & q("Delete everything?") & " with " & q("Cancel") & " or " & q("Delete") & " titled " & q("Careful") & return & \
+         "   put " & q("You chose ") & " & it & " & q(" (web app: ") & " & (the isWebApp of this stack is true) & " & q(")") & " into field " & q("status") & return & \
          "end mouseUp" into tConfirm
+   
+   put "on mouseUp" & return & \
+         "   answer color with the backgroundColor of graphic " & q("hexagon") & return & \
+         "   if the result is " & q("Cancel") & " then exit mouseUp" & return & \
+         "   set the backgroundColor of graphic " & q("hexagon") & " to it" & return & \
+         "   put " & q("Hexagon is now ") & " & the backgroundColor of graphic " & q("hexagon") & " into field " & q("status") & return & \
+         "end mouseUp" into tColour
    
    lock messages
    create invisible stack "hxtWebControls"
@@ -256,6 +275,11 @@ private command buildControlsDemo
    set the label of button "Confirm" to "Confirm delete"
    set the rect of button "Confirm" to 160,240,290,266
    set the script of button "Confirm" to tConfirm
+   
+   create button "Colour"
+   set the label of button "Colour" to "Colour the hexagon"
+   set the rect of button "Colour" to 300,240,450,266
+   set the script of button "Colour" to tColour
    
    create field "status"
    set the rect of field "status" to 20,285,500,311
