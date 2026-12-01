@@ -38,7 +38,7 @@ Then open http://localhost:8765/ in two browser tabs.
 Environment variables:
 
 - `HXTWEB_PORT`: port to listen on (default 8765)
-- `HXTWEB_STACK`: path of a stack file to serve instead of the demo (untried)
+- `HXTWEB_STACK`: path of a stack file to serve instead of the demo
 - `HXTWEB_BENCH`: clone the stack this many times, print the cost, and quit
 
 On a Linux server the engine needs the X11 client libraries and at least one
@@ -49,11 +49,28 @@ font, even with `-ui`:
 
 ## What is drawn
 
-Push buttons, checkboxes, and fields (editable or locked). Other control
-types are skipped. The events sent to scripts are `mouseUp` and `closeField`.
+| Control | In the browser | Event sent to its script |
+|---|---|---|
+| Push button | button | `mouseUp` |
+| Checkbox, radio button | checkbox, radio | `mouseUp` (radio buttons in a group clear each other) |
+| Option or pulldown menu | select | `menuPick` |
+| Editable field | input or textarea | `closeField` |
+| Locked field | text, with its colours, size, style and alignment | none |
+| Scale scrollbar | slider | `scrollbarDrag` |
+| Progress scrollbar | progress bar | none |
+| Rectangle, round rectangle, oval, straight line | box or rule | none |
+| Image | image | none |
+| Group | clips its contents | none |
+
+Not drawn: widgets, plain scrollbars, polygons and curves. A data grid shows
+its rows as static text only. Styled text inside a field (links, mixed
+fonts) comes through as plain text, and list fields cannot be clicked.
 
 ## Known limits
 
+- Script that opens a dialog (`answer`, `ask`, `answer folder`) has no web
+  equivalent yet. What it does to a headless server is untested; it may
+  block every session.
 - Changes are found by comparing snapshots of each session's controls every
   200 ms, and after each browser event.
 - Idle sessions are meant to be deleted after 30 seconds; this is unverified.

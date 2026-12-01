@@ -15,7 +15,7 @@ Nothing here is hardened: no TLS, no authentication, no request limits.
 
 constant kSweepMilliseconds = 200
 constant kIdleSeconds = 30
-constant kEvents = "mouseUp,closeField"
+constant kEvents = "mouseUp,closeField,menuPick,scrollbarDrag"
 
 local sTemplate      -- short name of the stack that sessions are cloned from
 local sFolder        -- folder holding hxtweb.js
@@ -108,6 +108,9 @@ private command routeRequest pSocket, pBody
       case "/event"
          handleEvent pSocket, parseParameters(pBody)
          break
+      case "/img"
+         serveImage pSocket, parseParameters(tRequest["query"])
+         break
       default
          sendResponse pSocket, "404 Not Found", "text/plain", "not found"
    end switch
@@ -141,6 +144,34 @@ private function parseParameters pText
    end repeat
    return tParams
 end parseParameters
+
+private command serveImage pSocket, pParams
+   local tID, tControl, tData, tType, tFile
+   put pParams["s"] into tID
+   put pParams["id"] into tControl
+   if sSessions[tID] is an array and sSessions[tID]["snap"]["c"][tControl]["kind"] is "image" then
+      put the text of control id tControl of stack sSessions[tID]["stack"] into tData
+      if tData is empty then
+         put the filename of control id tControl of stack sSessions[tID]["stack"] into tFile
+         if tFile is not empty and there is a file tFile then
+            put url ("binfile:" & tFile) into tData
+         end if
+      end if
+   end if
+   if tData is empty then
+      sendResponse pSocket, "404 Not Found", "text/plain", "not found"
+      exit serveImage
+   end if
+   put "application/octet-stream" into tType
+   if byte 2 to 4 of tData is "PNG" then
+      put "image/png" into tType
+   else if byte 1 to 3 of tData is "GIF" then
+      put "image/gif" into tType
+   else if byteToNum(byte 1 of tData) is 255 then
+      put "image/jpeg" into tType
+   end if
+   sendResponse pSocket, "200 OK", tType, tData
+end serveImage
 
 private function pageHTML pID
    local tTitle
@@ -262,7 +293,7 @@ private command flushSession pID
    put takeSnapshot(sSessions[pID]["stack"]) into tNew
    put tNew into sSessions[pID]["snap"]
    if sSessions[pID]["socket"] is empty then exit flushSession
-   if ("x" & tOld["card"]) is not ("x" & tNew["card"]) or tOld["order"] is not tNew["order"] then
+   if tOld["frame"] is not tNew["frame"] then
       pushMessage pID, initJSON(tNew)
    else
       put diffJSON(tOld, tNew) into tJSON
@@ -294,7 +325,7 @@ end hxtwSweep
 -- Browser events
 
 private command handleEvent pSocket, pParams
-   local tID, tStack, tKey, tControl, tError
+   local tID, tStack, tKey, tControl, tError, tRef, tArgument, tKind
    put pParams["s"] into tID
    if sSessions[tID] is not an array then
       sendResponse pSocket, "410 Gone", "text/plain", "no such session"
@@ -303,25 +334,52 @@ private command handleEvent pSocket, pParams
    put sSessions[tID]["stack"] into tStack
    flushSession tID
 
-   -- what the user typed or ticked since the last event
+   -- What the user typed, ticked or picked since the last event. The browser
+   -- already shows these, so they are recorded as known and not sent back;
+   -- any knock-on change (another radio button clearing) still is.
    repeat for each key tKey in pParams
       put char 3 to -1 of tKey into tControl
       if sSessions[tID]["snap"]["c"][tControl] is not an array then next repeat
-      if tKey begins with "f_" and sSessions[tID]["snap"]["c"][tControl]["kind"] is "field" then
-         set the text of control id tControl of stack tStack to pParams[tKey]
-      else if tKey begins with "h_" and sSessions[tID]["snap"]["c"][tControl]["kind"] is "button" then
-         set the hilite of control id tControl of stack tStack to (pParams[tKey] is "true")
+      put the long id of control id tControl of stack tStack into tRef
+      put sSessions[tID]["snap"]["c"][tControl]["kind"] into tKind
+      lock messages
+      if tKey begins with "f_" and tKind is "field" then
+         set the text of tRef to pParams[tKey]
+         put the text of tRef into sSessions[tID]["snap"]["c"][tControl]["text"]
+      else if tKey begins with "h_" and tKind is "button" then
+         if the style of tRef is "radioButton" and word 1 of the owner of tRef is "group" then
+            -- a real click would clear the other radio buttons in the group
+            set the hilitedButtonID of the owner of tRef to tControl
+         else
+            set the hilite of tRef to (pParams[tKey] is "true")
+         end if
+         put the hilite of tRef into sSessions[tID]["snap"]["c"][tControl]["hilite"]
+      else if tKey begins with "v_" and tKind is "scrollbar" then
+         if pParams[tKey] is a number then
+            set the thumbPosition of tRef to pParams[tKey]
+            put the thumbPosition of tRef into sSessions[tID]["snap"]["c"][tControl]["value"]
+         end if
+      else if tKey begins with "m_" and sSessions[tID]["snap"]["c"][tControl]["style"] is "menu" then
+         set the label of tRef to pParams[tKey]
+         put the label of tRef into sSessions[tID]["snap"]["c"][tControl]["label"]
       end if
+      unlock messages
    end repeat
-   put takeSnapshot(tStack) into sSessions[tID]["snap"]
 
    put pParams["id"] into tControl
    if pParams["msg"] is among the items of kEvents \
          and sSessions[tID]["snap"]["c"][tControl] is an array \
          and sSessions[tID]["snap"]["c"][tControl]["enabled"] then
       set the defaultStack to tStack
+      if pParams["msg"] is "mouseUp" then
+         put 1 into tArgument
+      else if pParams["msg"] is "menuPick" then
+         put pParams["m_" & tControl] into tArgument
+      else if pParams["msg"] is "scrollbarDrag" then
+         put pParams["v_" & tControl] into tArgument
+      end if
       try
-         dispatch pParams["msg"] to control id tControl of stack tStack with 1
+         dispatch pParams["msg"] to control id tControl of stack tStack with tArgument
       catch tError
          write "hxtWeb: script error in session" && tID & return & tError & return to stderr
       end try
@@ -334,36 +392,68 @@ end handleEvent
 -- Snapshots
 
 private function takeSnapshot pStack
-   local tSnap, tCard, tRef, tID, tKind, tIndex, tLabel
+   local tSnap, tCard, tRef, tID, tKind, tIndex, tProps
    put the long id of this card of stack pStack into tCard
-   put the id of tCard into tSnap["card"]
    put the width of stack pStack into tSnap["w"]
    put the height of stack pStack into tSnap["h"]
+   put the effective backgroundColor of tCard into tSnap["bg"]
    repeat with tIndex = 1 to the number of controls of tCard
       put the long id of control tIndex of tCard into tRef
       put word 1 of tRef into tKind
       put the id of tRef into tID
       put tID & comma after tSnap["order"]
-      put tKind into tSnap["c"][tID]["kind"]
-      put the rect of tRef into tSnap["c"][tID]["rect"]
-      put the effective visible of tRef into tSnap["c"][tID]["visible"]
-      put the enabled of tRef into tSnap["c"][tID]["enabled"]
+      put empty into tProps
+      put tKind into tProps["kind"]
+      put the rect of tRef into tProps["rect"]
+      put the effective visible of tRef into tProps["visible"]
+      put the enabled of tRef into tProps["enabled"]
+      if word 1 of the owner of tRef is "group" then
+         put the id of the owner of tRef into tProps["parent"]
+      end if
       switch tKind
          case "button"
-            put the label of tRef into tLabel
-            if tLabel is empty then put the short name of tRef into tLabel
-            put tLabel into tSnap["c"][tID]["label"]
-            put the style of tRef into tSnap["c"][tID]["style"]
-            put the hilite of tRef into tSnap["c"][tID]["hilite"]
+            put the label of tRef into tProps["label"]
+            if tProps["label"] is empty then put the short name of tRef into tProps["label"]
+            put the style of tRef into tProps["style"]
+            put the hilite of tRef into tProps["hilite"]
+            if tProps["style"] is "menu" then put the text of tRef into tProps["menu"]
+            addTextLook tRef, tProps
             break
          case "field"
-            put the text of tRef into tSnap["c"][tID]["text"]
-            put the lockText of tRef into tSnap["c"][tID]["locked"]
+            put the text of tRef into tProps["text"]
+            put the lockText of tRef into tProps["locked"]
+            put the opaque of tRef into tProps["opaque"]
+            put the showBorder of tRef into tProps["border"]
+            put the effective backgroundColor of tRef into tProps["bg"]
+            addTextLook tRef, tProps
+            break
+         case "scrollbar"
+            put the style of tRef into tProps["style"]
+            put the thumbPosition of tRef into tProps["value"]
+            put the startValue of tRef into tProps["min"]
+            put the endValue of tRef into tProps["max"]
+            break
+         case "graphic"
+            put the style of tRef into tProps["style"]
+            put the lineSize of tRef into tProps["line"]
+            put the opaque of tRef into tProps["opaque"]
+            put the effective foregroundColor of tRef into tProps["color"]
+            put the effective backgroundColor of tRef into tProps["bg"]
             break
       end switch
+      put tProps into tSnap["c"][tID]
    end repeat
+   -- anything here changing means the page is rebuilt, not patched
+   put the id of tCard & "|" & tSnap["w"] & "|" & tSnap["h"] & "|" & tSnap["bg"] & "|" & tSnap["order"] into tSnap["frame"]
    return tSnap
 end takeSnapshot
+
+private command addTextLook pRef, @xProps
+   put the effective foregroundColor of pRef into xProps["color"]
+   put the effective textSize of pRef into xProps["size"]
+   put the effective textStyle of pRef into xProps["textstyle"]
+   put the textAlign of pRef into xProps["align"]
+end addTextLook
 
 private function initJSON pSnap
    local tJSON, tID
@@ -374,6 +464,7 @@ private function initJSON pSnap
    return "{" & quote & "t" & quote & ":" & quote & "init" & quote & "," & \
          quote & "w" & quote & ":" & pSnap["w"] & "," & \
          quote & "h" & quote & ":" & pSnap["h"] & "," & \
+         quote & "bg" & quote & ":" & jsonString(pSnap["bg"]) & "," & \
          quote & "c" & quote & ":[" & tJSON & "]}"
 end initJSON
 
