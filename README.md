@@ -44,6 +44,7 @@ Environment variables:
 - `HXTWEB_LIBS`: library stacks to load first, separated by colons
 - `HXTWEB_BENCH`: clone the stack this many times, print the cost, and quit
 - `HXTWEB_IDLE`: seconds a session is kept after its browser has gone (default 30)
+- `HXTWEB_BACKGROUND`: milliseconds per sweep for re-checking quiet sessions (default 5, 0 for off)
 - `HXTWEB_LOG`: print a status line (sessions, stacks, memory) every this many seconds
 
 On a Linux server the engine needs the X11 client libraries and at least one
@@ -80,6 +81,21 @@ A data grid needs the data grid library in memory. A standalone built by the
 IDE carries it; when running a stack file directly, name the library in
 `HXTWEB_LIBS`.
 
+## How changes reach the browser
+
+A session's controls are compared with what its browser last saw, and the
+differences sent, only when something has happened in that session:
+
+- a browser event, straight after its handler has run;
+- a message sent `in time` to one of the session's objects, once it has run;
+- a call to `hxtWebChanged`.
+
+As a safety net, quiet sessions are also re-checked in turn, within a fixed
+allowance of 5 ms in every 100 ms (`HXTWEB_BACKGROUND`; 0 turns it off). So
+idle users cost about 5% of a processor core in total, however many there
+are: measured with a 135-control stack, 20 and 100 idle users both used
+about 5%, where comparing every session five times a second used 59% for 20.
+
 ## Dialogs
 
 The built-in `answer` and `ask` cannot reach a browser (on a headless engine
@@ -96,16 +112,15 @@ in `the result`, and the handler waits for it as it would on the desktop:
 
 - File dialogs (`answer file`, `answer folder`, `ask file`) have no web
   equivalent.
-- Changes are found by comparing snapshots of each session's controls every
-  200 ms, and after each browser event. This is the main scaling limit: a
-  snapshot of a 135-control card takes about 9 ms, so each connected session
-  costs about 4% of a processor core even when nobody is doing anything.
+- Changes made from a socket or other callback, or by one session's script
+  to another session's stack, are not noticed at once; they wait for the
+  background check, which can take seconds with many sessions. Call
+  `hxtWebChanged` after such a change to send it immediately.
 - A session is deleted 30 seconds after its browser has gone.
 - The server engine (`server-community`) accepts connections but never
   delivers the socket messages, so a `-ui` standalone engine is required.
 
 ## To do
 
-- Replace the snapshot polling (see Known limits).
 - Widgets. A picture of each widget was tried as a fallback, but widgets
   draw blank in a headless engine.

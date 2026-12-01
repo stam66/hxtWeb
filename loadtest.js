@@ -9,7 +9,8 @@
 // --users    simulated users           (default 10)
 // --seconds  how long to keep clicking (default 15)
 // --think    average pause between one user's clicks, in ms (default 2000)
-// --button   start of the label of the button to click (default Greet)
+// --button   start of the label of the button to click (default Greet);
+//            "-" clicks nothing and only stays connected
 'use strict';
 
 const args = {};
@@ -58,6 +59,12 @@ async function user(stopAt) {
     })();
   });
   await ready;
+  if (button === '-') {
+    // just sit there connected, like a user reading the page
+    await sleep(Math.max(0, stopAt - Date.now()));
+    reader.cancel().catch(() => {});
+    return;
+  }
   if (controlId < 0) throw new Error('no button labelled ' + button);
 
   await sleep(Math.min(Math.random() * think, Math.max(0, stopAt - Date.now())));

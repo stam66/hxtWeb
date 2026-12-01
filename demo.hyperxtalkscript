@@ -13,6 +13,8 @@ Environment:
                   styled text, link, shapes, scrollbar and web dialogs
    HXTWEB_BENCH   clone the stack this many times, print the cost, and quit
    HXTWEB_IDLE    seconds a session is kept after its browser has gone (default 30)
+   HXTWEB_BACKGROUND  milliseconds per sweep spent re-checking quiet sessions
+                  (default 5; 0 turns the safety net off)
    HXTWEB_LOG     print a status line every this many seconds
 */
 
@@ -54,6 +56,7 @@ on startup
       end if
       
       if $HXTWEB_IDLE is not empty then hxtWebSetIdleSeconds $HXTWEB_IDLE
+      if $HXTWEB_BACKGROUND is not empty then hxtWebSetBackgroundMilliseconds $HXTWEB_BACKGROUND
       if $HXTWEB_LOG is not empty then send "logStatus" to me in $HXTWEB_LOG seconds
       
       put $HXTWEB_PORT into tPort

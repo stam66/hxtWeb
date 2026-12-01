@@ -13,7 +13,8 @@ whatever the script changed is pushed back over Server-Sent Events.
 Nothing here is hardened: no TLS, no authentication, no request limits.
 */
 
-constant kSweepMilliseconds = 200
+constant kSweepMilliseconds = 100
+constant kBackgroundMilliseconds = 5
 constant kPumpMilliseconds = 5
 constant kIdleSeconds = 30
 constant kEvents = "mouseUp,closeField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked"
@@ -26,6 +27,11 @@ local sStreams       -- [socket] = session id, for open event streams
 local sSerial
 local sStackSessions -- [session stack name] = session id
 local sDialogSerial
+local sDirty         -- [session id] = true: its stack may have changed
+local sWatched       -- [pending message id] = the session it will run in
+local sBackground    -- overrides kBackgroundMilliseconds when set
+local sCredit        -- background-check time not yet spent, in ms
+local sQueue         -- sessions still to visit in this background round
 local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
@@ -50,6 +56,33 @@ end hxtWebStart
 function hxtWebSessionCount
    return the number of elements in sSessions
 end hxtWebSessionCount
+
+-- Tells hxtWeb that a session's stack may have changed, so the browser is
+-- brought up to date at once. Needed only for changes hxtWeb cannot see
+-- coming: those made from a socket or other callback, or by one session's
+-- script to another session's stack. With no stack named, it means the
+-- session whose handler is running; if that is not a session, all of them.
+command hxtWebChanged pStack
+   local tID
+   if pStack is not empty and there is a stack pStack then
+      put sStackSessions[the short name of stack pStack] into tID
+   else
+      put sessionOfTarget() into tID
+   end if
+   if tID is not empty then
+      put true into sDirty[tID]
+   else
+      repeat for each key tID in sSessions
+         put true into sDirty[tID]
+      end repeat
+   end if
+end hxtWebChanged
+
+-- Milliseconds in each sweep that may be spent re-checking sessions nothing
+-- is known to have changed, as a safety net. 0 turns the safety net off.
+command hxtWebSetBackgroundMilliseconds pMilliseconds
+   put pMilliseconds into sBackground
+end hxtWebSetBackgroundMilliseconds
 
 -- How long a session with no browser attached is kept.
 command hxtWebSetIdleSeconds pSeconds
@@ -357,8 +390,15 @@ on hxtwPump
    send "hxtwPump" to me in kPumpMilliseconds milliseconds
 end hxtwPump
 
--- Catches changes made outside a browser event (send in time, sockets...)
--- and retires sessions whose browser has gone.
+-- Runs ten times a second. Retires sessions whose browser has gone, and
+-- brings browsers up to date after changes made outside a browser event.
+--
+-- Comparing every session's controls on every pass was the main cost of
+-- running idle users, so a session is now compared only when something
+-- has happened in it: a browser event (handled at once, elsewhere), a
+-- message sent "in time" to one of its objects that has since run, or a
+-- call to hxtWebChanged. Everything else gets a slow background check
+-- within a fixed time allowance.
 on hxtwSweep
    local tID, tNow, tError
    put the seconds into tNow
@@ -367,15 +407,74 @@ on hxtwSweep
          if tNow - sSessions[tID]["seen"] > idleSeconds() and sSessions[tID]["busy"] is not true then
             endSession tID
          end if
-      else
+      end if
+   end repeat
+   
+   watchPending
+   repeat for each line tID in the keys of sDirty
+      if sSessions[tID] is an array and sSessions[tID]["socket"] is not empty then
          try
             flushSession tID
          catch tError
          end try
       end if
    end repeat
+   put empty into sDirty
+   
+   backgroundCheck
    send "hxtwSweep" to me in kSweepMilliseconds milliseconds
 end hxtwSweep
+
+-- Follows the messages waiting to be delivered to objects in session
+-- stacks. One that was waiting and no longer is has run (or was cancelled),
+-- so its session is marked as possibly changed.
+private command watchPending
+   local tLine, tStill, tMessage, tID
+   repeat for each line tLine in the pendingMessages
+      set the itemDelimiter to comma
+      put item 1 of tLine into tMessage
+      if sWatched[tMessage] is not empty then
+         put sWatched[tMessage] into tStill[tMessage]
+      else
+         -- the target ends ...of stack "hxtw12"
+         set the itemDelimiter to quote
+         put sStackSessions[item -1 of tLine] into tID
+         if tID is not empty then put tID into tStill[tMessage]
+      end if
+   end repeat
+   repeat for each key tMessage in sWatched
+      if tStill[tMessage] is empty then put true into sDirty[sWatched[tMessage]]
+   end repeat
+   put tStill into sWatched
+end watchPending
+
+-- The safety net: visits connected sessions in turn and compares them,
+-- spending no more than the allowance, however many sessions there are.
+private command backgroundCheck
+   local tAllowance, tStart, tID, tRefilled, tError
+   put kBackgroundMilliseconds into tAllowance
+   if sBackground is a number then put sBackground into tAllowance
+   if tAllowance <= 0 then exit backgroundCheck
+   put min(sCredit + tAllowance, tAllowance * 10) into sCredit
+   repeat while sCredit > 0
+      if sQueue is empty then
+         if tRefilled is true then exit repeat
+         put the keys of sSessions into sQueue
+         put true into tRefilled
+         if sQueue is empty then exit repeat
+      end if
+      put line 1 of sQueue into tID
+      delete line 1 of sQueue
+      if sSessions[tID] is an array and sSessions[tID]["socket"] is not empty then
+         put the milliseconds into tStart
+         try
+            flushSession tID
+         catch tError
+         end try
+         subtract max(1, the milliseconds - tStart) from sCredit
+      end if
+   end repeat
+end backgroundCheck
 
 ------------------------------------------------------------------------
 -- Browser events
@@ -483,6 +582,7 @@ private command handleEvent pSocket, pParams
       if sSessions[tID] is an array then put false into sSessions[tID]["busy"]
    end if
    if sSessions[tID] is an array then flushSession tID
+   watchPending
    sendResponse pSocket, "204 No Content", "text/plain", empty
 end handleEvent
 
