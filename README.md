@@ -103,7 +103,8 @@ The server needs Docker and nothing else; the script says how to install it
 if it is missing. Point the domain's DNS at the server first and the
 certificate is obtained by itself. Deploying again replaces the app and
 restarts it. Several apps can share a server, each with its own folder name
-and domain.
+and domain. Two apps may not share an address; the deploy stops and says
+which two if they do.
 
 What it sets up, under `~/hxtweb` on the server:
 
@@ -197,6 +198,27 @@ saying so, since the page and the server would otherwise disagree silently.
 
 There is no login or user accounts: anyone who can reach an app can use it.
 An app that needs that has to do it in its own stack for now.
+
+## What a small server holds
+
+Measured on a 1 GB, one-processor droplet (about $6 a month) over the
+internet, with two real apps:
+
+- **Memory.** Docker and the front end take about 120 MB; an idle app under
+  20 MB; each connected visitor roughly 0.6 MB for a 135-control stack. A
+  hundred idle visitors left about 400 MB free.
+- **Idle visitors cost almost no processor time**: 100 connected and doing
+  nothing used about 3%.
+- **Active visitors are limited by the single processor**, because each app
+  handles one event at a time. An app whose event took about 50 ms of work
+  answered 20 visitors (9 events a second) in 74 ms and 50 visitors (18 a
+  second) in about 300 ms; at 100 it fell behind, with waits of 6 seconds.
+  A heavier app, about 110 ms an event, was comfortable at 20 visitors and
+  overloaded at 50.
+
+So a server this size suits tens of people using an app at once, and
+hundreds merely connected. Apps do not slow each other's event handling
+beyond sharing the one processor.
 
 ## When a session starts
 

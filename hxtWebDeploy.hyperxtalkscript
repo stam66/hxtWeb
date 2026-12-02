@@ -432,8 +432,18 @@ end hxtDeploy
 
 -- Is the server reachable, and does it have Docker?
 -- The result: "ready", "no docker", or what went wrong.
+-- "203.0.113.5" alone makes ssh log in under this computer's user name,
+-- which a server rarely has. Most servers are set up for root.
+private function serverProblem pServer
+   if pServer is "local" then return empty
+   if not matchText(pServer, "^[A-Za-z0-9._@-]+$") then return "The server should look like root@203.0.113.5 or user@myserver.com."
+   if not (pServer contains "@") then return "Say who to log in as, before the address: root@" & pServer
+   return empty
+end serverProblem
+
 command hxtDeployCheck pServer
    local tOutput
+   if serverProblem(pServer) is not empty then return serverProblem(pServer)
    if pServer is "local" then
       put runJob("docker compose version") into tOutput
    else
@@ -460,9 +470,7 @@ private function settingsProblem pSettings
    if not matchText(pSettings["domain"], "^[A-Za-z0-9.-]+$") then
       return "Give the web address the app will have, such as myapp.example.com."
    end if
-   if pSettings["server"] is not "local" and not matchText(pSettings["server"], "^[A-Za-z0-9._@-]+$") then
-      return "The server should look like root@203.0.113.5 or user@myserver.com."
-   end if
+   if serverProblem(pSettings["server"]) is not empty then return serverProblem(pSettings["server"])
    if there is not a file (repoFolder() & "/deploy/hxtweb-up.sh") then
       return "This stack has to stay in the hxtWeb folder; it cannot find" && repoFolder() & "/deploy."
    end if
@@ -587,6 +595,9 @@ end runJob
 
 -- Turns the commonest failures into something a person can act on.
 private function explainFailure pOutput
+   if pOutput contains "Two apps are set to the same web address" then
+      return "Another app on the server already has that web address. The log below names both; remove one or change its address."
+   end if
    if pOutput contains "Permission denied (publickey" then
       return "The server refused the login. If your SSH key has a passphrase, unlock it once in a terminal with: ssh-add --apple-use-keychain ~/.ssh/yourkey"
    end if

@@ -23,6 +23,22 @@ echo "Building the server image (the first time takes a few minutes)..."
 docker build --quiet -t hxtweb-engine \
     ${UBUNTU_MIRROR:+--build-arg UBUNTU_MIRROR="$UBUNTU_MIRROR"} image > /dev/null
 
+# Two apps cannot share a web address: the front end would refuse its whole
+# configuration and no change would take effect. Say so before touching
+# anything. (It usually means the same stack was deployed under two names.)
+clash=$(for dir in apps/*/; do
+    [ -d "$dir" ] || continue
+    domain=$(sed -n 's/^ *domain *= *//p' "$dir/app.conf" 2> /dev/null | head -1 | tr -d ' \r')
+    [ -n "$domain" ] && echo "$domain $(basename "$dir")"
+done | sort | awk '{ if ($1 == last) print "  " $1 ": " lastname " and " $2; last = $1; lastname = $2 }')
+if [ -n "$clash" ]; then
+    echo "Two apps are set to the same web address:" >&2
+    echo "$clash" >&2
+    echo "Give one a different address, or remove the one you do not want:" >&2
+    echo "  rm -r $(pwd)/apps/NAME   and then run   $(pwd)/hxtweb-up.sh" >&2
+    exit 1
+fi
+
 # One web address and one container per app.
 : > Caddyfile
 cat > docker-compose.yml <<EOF
