@@ -22,6 +22,7 @@ interface. Do not expose it to the internet.
 | `hxtweb.js` | The browser client, the same for every app |
 | `demo.hyperxtalkscript` | Builds a small demo stack and serves it |
 | `run-linux.sh` | Fetches a Linux engine and runs the demo on a server with no display |
+| `hxtWeb Deploy.hyperxtalk`, `hxtWebDeploy.hyperxtalkscript` | A window in the IDE that deploys a stack without a terminal, and its code |
 | `deploy.sh`, `deploy/` | Puts an app on a server: image, per-app containers, HTTPS front end |
 | `loadtest.js` | Simulates users clicking a button and reports response times (needs Node) |
 
@@ -56,6 +57,27 @@ font, even with `-ui`:
         libxcb-render0 libxcb-shm0 fontconfig-config fonts-dejavu-core
 
 ## Deploying to a server
+
+### From the IDE
+
+Open `hxtWeb Deploy.hyperxtalk` in the IDE (it has to stay in this folder,
+beside `hxtWebDeploy.hyperxtalkscript`, which holds its code). Choose the
+stack, give the web address it should have and the
+server to put it on (`root@203.0.113.5`), and press Deploy. The window:
+
+- lists the libraries the stack uses among those you have loaded, found by
+  looking for their handler names in the stack's scripts; adjust the list
+  or add files if it guessed wrong;
+- saves the stack, builds the app folder described below, copies it to the
+  server over SSH and starts the app, showing progress as it goes;
+- remembers what you typed for each stack.
+
+"Check server" tests the login and offers to install Docker if it is
+missing. Logging in uses your SSH key; a key with a passphrase has to be
+unlocked once in a terminal first (`ssh-add --apple-use-keychain
+~/.ssh/yourkey` on a Mac). macOS and Linux only for now.
+
+### From a terminal
 
 One command puts an app on a Linux server and starts it, with HTTPS:
 
@@ -93,8 +115,8 @@ such as `myapp.localhost` and `HXTWEB_HTTP_PORT=8088` if port 80 is taken,
 then open http://myapp.localhost:8088/. `docker compose -p hxtweb down`
 stops everything.
 
-Deploying to a remote server over SSH has not been tried yet; the local
-route runs the same server-side script.
+`deploy.sh` has been used against a real server (a 1 GB Ubuntu 24.04
+droplet, with an `sslip.io` address for the certificate).
 
 ## What is drawn
 

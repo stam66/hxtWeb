@@ -1,0 +1,34 @@
+script "hxtWebMakeDeployWindow"
+/*
+Regenerates "hxtWeb Deploy.hyperxtalk", the window you open in the IDE to
+deploy a stack. That file holds only the window's controls; its behavior is
+hxtWebDeploy.hyperxtalkscript, where all the code lives. Run this after
+changing the window's layout there (the window also rebuilds itself when it
+notices its version is out of date, so this is rarely needed):
+
+   <engine> -ui deploy/tools/make-deploy-window.hyperxtalkscript
+*/
+
+on startup
+   local tRepo, tFile, tError
+   try
+      set the itemDelimiter to slash
+      put item 1 to -4 of the effective filename of me into tRepo
+      put tRepo & "/hxtWeb Deploy.hyperxtalk" into tFile
+      lock messages
+      get the short name of stack (tRepo & "/hxtWebDeploy.hyperxtalkscript")
+      create invisible stack "hxtWeb Deploy"
+      -- found by name through the stackFiles, so the folder can be moved
+      set the stackFiles of stack "hxtWeb Deploy" to "hxtWebDeploy,hxtWebDeploy.hyperxtalkscript"
+      set the behavior of stack "hxtWeb Deploy" to the long id of stack "hxtWebDeploy"
+      unlock messages
+      dispatch "hxtDeployBuildWindow" to stack "hxtWeb Deploy"
+      set the visible of stack "hxtWeb Deploy" to true
+      set the filename of stack "hxtWeb Deploy" to tFile
+      save stack "hxtWeb Deploy"
+      write "wrote" && tFile & ":" && the number of controls of stack "hxtWeb Deploy" && "controls, behavior" && the behavior of stack "hxtWeb Deploy" & return to stdout
+   catch tError
+      write "failed:" && tError & return to stdout
+   end try
+   quit
+end startup

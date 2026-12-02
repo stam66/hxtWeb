@@ -1,0 +1,627 @@
+script "hxtWebDeploy"
+/*
+hxtWeb Deploy: puts a stack on a web server from inside the IDE.
+
+To use it, open "hxtWeb Deploy.hyperxtalk", which sits beside this file.
+That stack is the window; this script is its behavior. (A script-only stack
+opened by itself shows no window in the IDE.) Both must stay in the hxtWeb
+folder, next to hxtweb.hyperxtalkscript, because those files are sent to
+the server.
+
+It does what deploy.sh does, without a terminal:
+ - finds the libraries the stack uses among the ones you have loaded;
+ - builds the app folder (stack, libs, app.conf) in a temporary place;
+ - copies it to the server over SSH and starts the app there.
+
+The server needs Docker; "Check server" offers to install it. Logging in
+uses your SSH key. A key with a passphrase has to be unlocked first, once,
+in a terminal:   ssh-add --apple-use-keychain ~/.ssh/yourkey
+
+macOS and Linux only for now: the copy uses tar and ssh through /bin/sh.
+*/
+
+-- Raise this when the window's layout changes, so that a saved copy of the
+-- window rebuilds itself the next time it opens.
+constant kWindowVersion = 2
+constant kSSH = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+
+local sBusy        -- a job is running
+local sPrefs       -- [stack file]["domain" | "server" | "resize" | "max" | "extra"]
+local sStackFile   -- the stack chosen in the window
+
+------------------------------------------------------------------------
+-- The window
+
+on preOpenStack
+   hxtDeployBuildWindow
+   set the loc of me to the screenLoc
+   loadPrefs
+   listStacks
+end preOpenStack
+
+on resumeStack
+   if not sBusy then listStacks
+end resumeStack
+
+-- Builds the window's controls if they are missing or out of date. The
+-- window is saved with its controls in "hxtWeb Deploy.hyperxtalk"; this
+-- script is that stack's behavior.
+command hxtDeployBuildWindow
+   local tControl
+   if the cWindowVersion of me is kWindowVersion and the number of controls of this card of me > 0 then exit hxtDeployBuildWindow
+   lock screen
+   lock messages
+   repeat with tControl = the number of controls of this card of me down to 1
+      delete control tControl of this card of me
+   end repeat
+   unlock messages
+   unlock screen
+   buildWindow
+   set the cWindowVersion of me to kWindowVersion
+end hxtDeployBuildWindow
+
+private command buildWindow
+   lock screen
+   lock messages
+   set the title of me to "hxtWeb Deploy"
+   set the width of me to 600
+   set the height of me to 640
+   set the resizable of me to false
+   set the defaultStack to the short name of me
+
+   makeLabel "Stack", 22
+   create button "stack"
+   set the style of button "stack" to "menu"
+   set the menuMode of button "stack" to "option"
+   set the rect of button "stack" to 150,18,580,42
+
+   makeLabel "Web address", 58
+   create field "domain"
+   set the rect of field "domain" to 150,54,580,78
+
+   makeLabel "Server", 94
+   create field "server"
+   set the rect of field "server" to 150,90,470,114
+   create button "Check server"
+   set the rect of button "Check server" to 480,90,580,114
+
+   makeLabel "Resizing", 130
+   create button "resize"
+   set the style of button "resize" to "menu"
+   set the menuMode of button "resize" to "option"
+   set the text of button "resize" to "A corner to drag" & return & "Follow the browser window" & return & "Fixed size"
+   set the label of button "resize" to "A corner to drag"
+   set the rect of button "resize" to 150,126,380,150
+
+   makeLabel "Visitors at once", 166
+   create field "max"
+   set the rect of field "max" to 150,162,220,186
+   set the text of field "max" to 200
+
+   makeLabel "Libraries", 202
+   create field "libs"
+   set the rect of field "libs" to 150,198,580,300
+   set the lockText of field "libs" to true
+   set the listBehavior of field "libs" to true
+   set the multipleHilites of field "libs" to true
+   set the nonContiguousHilites of field "libs" to true
+   set the toggleHilites of field "libs" to true
+   set the vScrollbar of field "libs" to true
+   set the dontWrap of field "libs" to true
+   create field "libsHelp"
+   lookLikeLabel "libsHelp"
+   set the textSize of field "libsHelp" to 11
+   set the rect of field "libsHelp" to 150,302,580,338
+   set the text of field "libsHelp" to "Highlighted libraries are sent with the stack. The data grid library and the geometry manager are supplied by the server."
+   create button "Find again"
+   set the rect of button "Find again" to 20,230,130,254
+   create button "Add file..."
+   set the rect of button "Add file..." to 20,262,130,286
+
+   create button "Deploy"
+   set the rect of button "Deploy" to 460,348,580,376
+   set the default of button "Deploy" to true
+   create field "status"
+   lookLikeLabel "status"
+   set the rect of field "status" to 20,350,450,376
+
+   create field "log"
+   set the rect of field "log" to 20,388,580,620
+   set the lockText of field "log" to true
+   set the vScrollbar of field "log" to true
+   set the textFont of field "log" to "Menlo"
+   set the textSize of field "log" to 11
+   unlock messages
+   unlock screen
+end buildWindow
+
+private command makeLabel pText, pTop
+   create field ("label " & pText)
+   lookLikeLabel "label " & pText
+   set the rect of field ("label " & pText) to 20,pTop,145,pTop + 22
+   set the text of field ("label " & pText) to pText
+end makeLabel
+
+private command lookLikeLabel pName
+   set the lockText of field pName to true
+   set the traversalOn of field pName to false
+   set the opaque of field pName to false
+   set the showBorder of field pName to false
+   set the threeD of field pName to false
+end lookLikeLabel
+
+-- The stacks that could be deployed: open ones that have been saved, and
+-- are neither part of the IDE nor this window.
+private command listStacks
+   local tList, tStack, tFile, tChosen
+   repeat for each line tStack in the openStacks
+      if tStack begins with "rev" or tStack is the short name of me then next repeat
+      put the effective filename of stack tStack into tFile
+      if tFile is empty or the mainStack of stack tStack is not tStack then next repeat
+      if tFile ends with "script" then next repeat
+      put tFile & return after tList
+   end repeat
+   if sStackFile is not empty and sStackFile is not among the lines of tList then
+      put sStackFile & return before tList
+   end if
+   put tList & "-" & return & "Choose a stack file..." into tList
+   set the text of button "stack" of me to tList
+   if sStackFile is empty and line 1 of tList is not "-" then chooseStack line 1 of tList
+   set the label of button "stack" of me to sStackFile
+end listStacks
+
+private command chooseStack pFile
+   put pFile into sStackFile
+   set the label of button "stack" of me to pFile
+   put sPrefs[pFile]["domain"] into field "domain" of me
+   put sPrefs[pFile]["server"] into field "server" of me
+   if sPrefs[pFile]["max"] is a number then put sPrefs[pFile]["max"] into field "max" of me
+   if sPrefs[pFile]["resize"] is not empty then set the label of button "resize" of me to sPrefs[pFile]["resize"]
+   showLibraries
+end chooseStack
+
+private command showLibraries
+   local tFound, tAll, tLine, tHilites, tCount
+   put hxtDeployLibraries(sStackFile) into tFound
+   put tFound into tAll
+   repeat for each line tLine in sPrefs[sStackFile]["extra"]
+      if tLine is not among the lines of tAll and there is a file tLine then put return & tLine after tAll
+   end repeat
+   filter lines of tAll without empty
+   set the text of field "libs" of me to tAll
+   put 0 into tCount
+   repeat for each line tLine in tAll
+      add 1 to tCount
+      put tCount & comma after tHilites
+   end repeat
+   delete the last char of tHilites
+   set the hilitedLines of field "libs" of me to tHilites
+end showLibraries
+
+on menuPick pItem
+   switch the short name of the target
+      case "stack"
+         if pItem is "Choose a stack file..." then
+            answer file "Choose the stack to put on the web"
+            if it is empty then
+               set the label of button "stack" of me to sStackFile
+            else
+               chooseStack it
+            end if
+         else
+            chooseStack pItem
+         end if
+         break
+   end switch
+end menuPick
+
+on mouseUp
+   if sBusy then exit mouseUp
+   switch the short name of the target
+      case "Deploy"
+         deployFromWindow
+         break
+      case "Check server"
+         checkFromWindow
+         break
+      case "Find again"
+         showLibraries
+         break
+      case "Add file..."
+         answer file "Choose a library to send with the stack"
+         if it is not empty then
+            put return & it after sPrefs[sStackFile]["extra"]
+            showLibraries
+         end if
+         break
+   end switch
+end mouseUp
+
+private function windowSettings
+   local tSettings
+   put sStackFile into tSettings["stack"]
+   put cleanAddress(field "domain" of me) into tSettings["domain"]
+   -- show what will actually be used
+   put tSettings["domain"] into field "domain" of me
+   put word 1 to -1 of field "server" of me into tSettings["server"]
+   put word 1 of field "max" of me into tSettings["max"]
+   switch the label of button "resize" of me
+      case "Follow the browser window"
+         put "window" into tSettings["resize"]
+         break
+      case "Fixed size"
+         put "none" into tSettings["resize"]
+         break
+      default
+         put "grip" into tSettings["resize"]
+   end switch
+   put the hilitedText of field "libs" of me into tSettings["libs"]
+   return tSettings
+end windowSettings
+
+private command rememberWindow
+   put field "domain" of me into sPrefs[sStackFile]["domain"]
+   put field "server" of me into sPrefs[sStackFile]["server"]
+   put field "max" of me into sPrefs[sStackFile]["max"]
+   put the label of button "resize" of me into sPrefs[sStackFile]["resize"]
+   savePrefs
+end rememberWindow
+
+private command deployFromWindow
+   local tSettings, tStack
+   put windowSettings() into tSettings
+   -- what is sent is the file on disk, so unsaved work would be left behind
+   repeat for each line tStack in the openStacks
+      if the effective filename of stack tStack is sStackFile and the mainStack of stack tStack is tStack then
+         save stack tStack
+      end if
+   end repeat
+   rememberWindow
+   put empty into field "log" of me
+   hxtDeploy tSettings
+   showOutcome the result, tSettings
+end deployFromWindow
+
+private command checkFromWindow
+   local tOutcome
+   rememberWindow
+   put empty into field "log" of me
+   hxtDeployCheck word 1 to -1 of field "server" of me
+   put the result into tOutcome
+   if tOutcome is "no docker" then
+      answer "Docker is not installed on" && field "server" of me & "." & return & return & "hxtWeb needs it, and nothing else. Install it now? It takes a minute or two." with "Cancel" or "Install"
+      if it is "Install" then
+         hxtDeployInstallDocker word 1 to -1 of field "server" of me
+         put the result into tOutcome
+         if tOutcome is empty then put "ready" into tOutcome
+      end if
+   end if
+   showOutcome tOutcome
+end checkFromWindow
+
+private command showOutcome pOutcome, pSettings
+   switch pOutcome
+      case empty
+         if pSettings["domain"] ends with "localhost" or not (pSettings["domain"] contains ".") then
+            put "Deployed: http://" & pSettings["domain"] into field "status" of me
+         else
+            put "Deployed: https://" & pSettings["domain"] into field "status" of me
+         end if
+         break
+      case "ready"
+         put "The server is ready." into field "status" of me
+         break
+      case "no docker"
+         put "Docker is not installed on the server." into field "status" of me
+         break
+      default
+         put pOutcome into field "status" of me
+   end switch
+end showOutcome
+
+------------------------------------------------------------------------
+-- Finding the libraries a stack uses
+--
+-- The libraries considered are the ones in use right now that are not
+-- part of the IDE. One is suggested if the stack's scripts mention any of
+-- its handlers by name. Returns their file paths, one per line.
+
+function hxtDeployLibraries pStackFile
+   local tScripts, tCandidates, tLibrary, tFile, tHandler, tName, tFound, tIDE
+   if pStackFile is empty or there is not a file pStackFile then return empty
+   put allScripts(pStackFile) into tScripts
+   put ideFolder() into tIDE
+   repeat for each line tLibrary in the stacksInUse
+      put the effective filename of stack tLibrary into tFile
+      if tFile is empty or tFile is pStackFile then next repeat
+      if tIDE is not empty and tFile begins with tIDE then next repeat
+      if tLibrary begins with "rev" or tLibrary is "hxtWeb" or tLibrary is the short name of me then next repeat
+      repeat for each line tHandler in the revAvailableHandlers of stack tLibrary
+         -- "M name 12 30": private handlers are marked P and cannot be called
+         if char 1 of word 1 of tHandler is "P" then next repeat
+         put word 2 of tHandler into tName
+         if the number of chars in tName < 4 then next repeat
+         if matchText(tScripts, "(?i)\b" & tName & "\b") then
+            put tFile & return after tFound
+            exit repeat
+         end if
+      end repeat
+   end repeat
+   delete the last char of tFound
+   return tFound
+end hxtDeployLibraries
+
+-- Every script in a stack file and its substacks, as one text.
+private function allScripts pStackFile
+   local tText, tMain, tStack, tCard, tControl
+   lock messages
+   put the short name of stack pStackFile into tMain
+   repeat for each line tStack in tMain & return & the substacks of stack tMain
+      if tStack is empty then next repeat
+      put the script of stack tStack & return after tText
+      repeat with tCard = 1 to the number of cards of stack tStack
+         put the script of card tCard of stack tStack & return after tText
+         repeat with tControl = 1 to the number of controls of card tCard of stack tStack
+            put the script of control tControl of card tCard of stack tStack & return after tText
+         end repeat
+      end repeat
+   end repeat
+   unlock messages
+   return tText
+end allScripts
+
+-- Where the IDE's own files live, so its libraries are not offered.
+private function ideFolder
+   local tFolder
+   try
+      put revEnvironmentToolsPath() into tFolder
+   end try
+   return tFolder
+end ideFolder
+
+------------------------------------------------------------------------
+-- Deploying
+--
+-- pSettings: "stack" (file), "domain", "server" (user@host, or "local" for
+-- this computer), "resize", "max", "libs" (file paths, one per line).
+-- The result is empty on success, otherwise what went wrong.
+
+command hxtDeploy pSettings
+   local tProblem, tStage, tName, tJob, tOutput
+   put cleanAddress(pSettings["domain"]) into pSettings["domain"]
+   put settingsProblem(pSettings) into tProblem
+   if tProblem is not empty then return tProblem
+   put appName(pSettings["stack"]) into tName
+
+   logLine "Preparing" && tName & "..."
+   put stageFolder(pSettings, tName) into tStage
+   if tStage begins with "error:" then return word 2 to -1 of tStage
+
+   if pSettings["server"] is "local" then
+      put "H=" & quote & "${HXTWEB_HOME:-$HOME/hxtweb}" & quote & return & \
+            "mkdir -p " & quote & "$H/apps" & quote & return & \
+            "rm -rf " & quote & "$H/image" & quote && quote & "$H/apps/" & tName & quote & return & \
+            "cp -R " & quote & tStage & "/." & quote && quote & "$H/" & quote & return & \
+            "sh " & quote & "$H/hxtweb-up.sh" & quote && tName into tJob
+   else
+      put "echo " & quote & "Copying to" && pSettings["server"] & "..." & quote & return & \
+            "tar -C " & quote & tStage & quote & " -czf - . | " & kSSH && pSettings["server"] && \
+            quote & "mkdir -p hxtweb && rm -rf hxtweb/image hxtweb/apps/" & tName & " && tar -C hxtweb -xzf -" & quote & return & \
+            kSSH && pSettings["server"] && quote & "sh hxtweb/hxtweb-up.sh" && tName & quote into tJob
+   end if
+   put runJob(tJob) into tOutput
+   deleteFolder tStage
+   if tOutput contains "HXTWEB-OK" then return empty
+   return explainFailure(tOutput)
+end hxtDeploy
+
+-- Is the server reachable, and does it have Docker?
+-- The result: "ready", "no docker", or what went wrong.
+command hxtDeployCheck pServer
+   local tOutput
+   if pServer is "local" then
+      put runJob("docker compose version") into tOutput
+   else
+      if not matchText(pServer, "^[A-Za-z0-9._@-]+$") then return "The server should look like root@203.0.113.5 or user@myserver.com."
+      logLine "Connecting to" && pServer & "..."
+      put runJob(kSSH && pServer && quote & "docker compose version" & quote) into tOutput
+   end if
+   if tOutput contains "Docker Compose version" then return "ready"
+   if tOutput contains "not found" or tOutput contains "is not a docker command" then return "no docker"
+   return explainFailure(tOutput)
+end hxtDeployCheck
+
+command hxtDeployInstallDocker pServer
+   local tOutput
+   if not matchText(pServer, "^[A-Za-z0-9._@-]+$") then return "The server should look like root@203.0.113.5."
+   logLine "Installing Docker on" && pServer & "..."
+   put runJob(kSSH && pServer && quote & "curl -fsSL https://get.docker.com | sh" & quote) into tOutput
+   if tOutput contains "HXTWEB-OK" then return empty
+   return explainFailure(tOutput)
+end hxtDeployInstallDocker
+
+private function settingsProblem pSettings
+   if pSettings["stack"] is empty or there is not a file pSettings["stack"] then return "Choose a stack that has been saved."
+   if not matchText(pSettings["domain"], "^[A-Za-z0-9.-]+$") then
+      return "Give the web address the app will have, such as myapp.example.com."
+   end if
+   if pSettings["server"] is not "local" and not matchText(pSettings["server"], "^[A-Za-z0-9._@-]+$") then
+      return "The server should look like root@203.0.113.5 or user@myserver.com."
+   end if
+   if there is not a file (repoFolder() & "/deploy/hxtweb-up.sh") then
+      return "This stack has to stay in the hxtWeb folder; it cannot find" && repoFolder() & "/deploy."
+   end if
+   return empty
+end settingsProblem
+
+-- People paste addresses as they see them in a browser. This keeps just
+-- the host name: no http:// or https://, no path, no spaces.
+private function cleanAddress pText
+   put word 1 to -1 of line 1 of pText into pText
+   if pText begins with "https://" then delete char 1 to 8 of pText
+   if pText begins with "http://" then delete char 1 to 7 of pText
+   set the itemDelimiter to slash
+   return toLower(item 1 of pText)
+end cleanAddress
+
+-- The folder name on the server: lower case, letters, digits and "-".
+private function appName pStackFile
+   local tName, tChar, tOut
+   set the itemDelimiter to slash
+   put toLower(item -1 of pStackFile) into tName
+   set the itemDelimiter to "."
+   if the number of items in tName > 1 then delete the last item of tName
+   repeat for each char tChar in tName
+      if tChar is in "abcdefghijklmnopqrstuvwxyz0123456789" then
+         put tChar after tOut
+      else if the last char of tOut is not "-" then
+         put "-" after tOut
+      end if
+   end repeat
+   if char 1 of tOut is "-" then delete char 1 of tOut
+   if the last char of tOut is "-" then delete the last char of tOut
+   if tOut is empty then put "app" into tOut
+   return tOut
+end appName
+
+-- Lays out, in a temporary folder, exactly what the server keeps under
+-- ~/hxtweb: the image's ingredients, the set-up script and the app.
+private function stageFolder pSettings, pName
+   local tStage, tRepo, tApp, tFile, tConf
+   put repoFolder() into tRepo
+   put the tempName & "-hxtweb" into tStage
+   put tStage & "/apps/" & pName into tApp
+   create folder tStage
+   create folder (tStage & "/image")
+   create folder (tStage & "/apps")
+   create folder tApp
+   if there is not a folder tApp then return "error: could not create a temporary folder"
+
+   copyFile tRepo & "/deploy/hxtweb-up.sh", tStage
+   copyFile tRepo & "/deploy/image/Dockerfile", tStage & "/image"
+   copyFile tRepo & "/deploy/image/serve.hyperxtalkscript", tStage & "/image"
+   copyFile tRepo & "/hxtweb.hyperxtalkscript", tStage & "/image"
+   copyFile tRepo & "/hxtweb.js", tStage & "/image"
+
+   copyFile pSettings["stack"], tApp
+   if pSettings["libs"] is not empty then
+      create folder (tApp & "/libs")
+      repeat for each line tFile in pSettings["libs"]
+         if there is a file tFile then
+            copyFile tFile, tApp & "/libs"
+            logLine "  with library" && tFile
+         end if
+      end repeat
+   end if
+   put "domain = " & pSettings["domain"] & return into tConf
+   if pSettings["resize"] is not empty then put "resize = " & pSettings["resize"] & return after tConf
+   if pSettings["max"] is a number then put "max_sessions = " & pSettings["max"] & return after tConf
+   put tConf into url ("file:" & tApp & "/app.conf")
+   return tStage
+end stageFolder
+
+private command copyFile pFile, pFolder
+   set the itemDelimiter to slash
+   put url ("binfile:" & pFile) into url ("binfile:" & pFolder & "/" & item -1 of pFile)
+end copyFile
+
+private command deleteFolder pFolder
+   -- only ever a folder this stack made in the temporary area
+   if pFolder ends with "-hxtweb" then get shell("rm -rf " & quote & pFolder & quote)
+end deleteFolder
+
+private function repoFolder
+   set the itemDelimiter to slash
+   return item 1 to -2 of the effective filename of me
+end repoFolder
+
+-- Runs shell commands without freezing the IDE, reporting their output as
+-- it arrives. Returns all of it, ending in HXTWEB-OK if nothing failed.
+private function runJob pCommands
+   local tScript, tFile, tProcess, tAll, tEnd
+   put the tempName & ".sh" into tFile
+   put "exec 2>&1" & return & \
+         "export PATH=" & quote & "$PATH:/usr/local/bin:/opt/homebrew/bin" & quote & return & \
+         "export COPYFILE_DISABLE=1" & return & \
+         "set -e" & return & pCommands & return & "echo HXTWEB-OK" & return into tScript
+   put tScript into url ("file:" & tFile)
+   put "/bin/sh" && tFile into tProcess
+   put true into sBusy
+   open process tProcess for text read
+   if the result is not empty then
+      put false into sBusy
+      delete file tFile
+      return "could not start:" && the result
+   end if
+   repeat
+      read from process tProcess until empty
+      put the result into tEnd
+      if it is not empty then
+         put it after tAll
+         logLine it
+      end if
+      if tEnd is "eof" or tProcess is not among the lines of the openProcesses then exit repeat
+      wait 150 milliseconds with messages
+   end repeat
+   close process tProcess
+   delete file tFile
+   put false into sBusy
+   return tAll
+end runJob
+
+-- Turns the commonest failures into something a person can act on.
+private function explainFailure pOutput
+   if pOutput contains "Permission denied (publickey" then
+      return "The server refused the login. If your SSH key has a passphrase, unlock it once in a terminal with: ssh-add --apple-use-keychain ~/.ssh/yourkey"
+   end if
+   if pOutput contains "Could not resolve hostname" or pOutput contains "timed out" or pOutput contains "Connection refused" then
+      return "Could not reach the server. Check its address, and that it is running."
+   end if
+   if pOutput contains "Docker is not installed" or pOutput contains "docker: not found" then
+      return "Docker is not installed on the server. Use Check server to install it."
+   end if
+   if pOutput contains "Cannot connect to the Docker daemon" then
+      return "Docker is installed but not running."
+   end if
+   return "It did not finish. The log below has the details."
+end explainFailure
+
+-- Progress goes to the window's log if there is one, else to the console.
+private command logLine pText
+   -- the marker that ends a successful job is for this script, not the reader
+   replace "HXTWEB-OK" & return with empty in pText
+   replace "HXTWEB-OK" with empty in pText
+   if pText is empty then exit logLine
+   if char -1 of pText is not return then put return after pText
+   if there is a field "log" of me then
+      put pText after field "log" of me
+      set the vScroll of field "log" of me to 100000
+   else
+      write pText to stdout
+   end if
+end logLine
+
+------------------------------------------------------------------------
+-- What was typed last time, kept per stack
+
+private function prefsFile
+   return specialFolderPath("support") & "/hxtWeb/deploy.prefs"
+end prefsFile
+
+private command loadPrefs
+   local tData
+   put empty into sPrefs
+   if there is a file prefsFile() then
+      put url ("binfile:" & prefsFile()) into tData
+      try
+         put arrayDecode(tData) into sPrefs
+      end try
+   end if
+end loadPrefs
+
+private command savePrefs
+   if there is not a folder (specialFolderPath("support") & "/hxtWeb") then
+      create folder (specialFolderPath("support") & "/hxtWeb")
+   end if
+   put arrayEncode(sPrefs) into url ("binfile:" & prefsFile())
+end savePrefs
