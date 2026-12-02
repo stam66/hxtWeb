@@ -18,6 +18,8 @@ constant kBackgroundMilliseconds = 5
 constant kPumpMilliseconds = 5
 constant kIdleSeconds = 30
 constant kMaxSessions = 200
+constant kEventsPerSecond = 40
+constant kMaxBodyBytes = 1000000
 constant kEvents = "mouseUp,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked"
 
 local sTemplate      -- short name of the stack that sessions are cloned from
@@ -38,6 +40,7 @@ local sRewrite       -- false turns off translating answer and ask
 local sGridTables    -- false: data grids are drawn from their own controls
 local sResize        -- "grip" (default), "window" or "none"
 local sMaxSessions   -- overrides kMaxSessions when set
+local sMaxBody       -- overrides kMaxBodyBytes when set
 local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
@@ -51,6 +54,8 @@ command hxtWebStart pTemplate, pPort
    set the itemDelimiter to slash
    put item 1 to -2 of the effective filename of me into sFolder
    if sRewrite is not false then translateDialogs sTemplate
+   -- a connection that stays silent is dropped (see socketTimeout)
+   set the socketTimeoutInterval to 20000
    accept connections on port pPort with message "hxtwConnection"
    if the result is not empty then
       return the result for error
@@ -168,7 +173,10 @@ on hxtwHeaders pSocket, pData
          put word 2 of tHeader into tLength
       end if
    end repeat
-   if tLength is an integer and tLength > 0 and tLength < 1000000 then
+   if tLength is an integer and tLength > maxBodyBytes() then
+      delete variable sRequests[pSocket]
+      sendResponse pSocket, "413 Content Too Large", "text/plain", "too large"
+   else if tLength is an integer and tLength > 0 then
       read from socket pSocket for tLength with message "hxtwBody"
    else
       routeRequest pSocket, empty
@@ -185,14 +193,14 @@ private command routeRequest pSocket, pBody
    delete variable sRequests[pSocket]
    switch tRequest["path"]
       case "/"
+         -- Only the page itself: a session, with its copy of the stack, is
+         -- made when the page's script connects (see openStream). A crawler
+         -- or link preview that fetches the page costs nothing.
          if the number of elements in sSessions >= maxSessions() then
-            sendResponse pSocket, "503 Service Unavailable", "text/html; charset=utf-8", \
-                  "<!doctype html><meta charset=utf-8><title>Busy</title>" & \
-                  "<p style='font:15px system-ui;margin:3em'>This app is at its limit of visitors just now. Please try again in a minute.</p>"
-            break
+            sendResponse pSocket, "503 Service Unavailable", "text/html; charset=utf-8", busyHTML()
+         else
+            sendResponse pSocket, "200 OK", "text/html; charset=utf-8", textEncode(pageHTML(), "UTF-8")
          end if
-         put newSession() into tID
-         sendResponse pSocket, "200 OK", "text/html; charset=utf-8", textEncode(pageHTML(tID), "UTF-8")
          break
       case "/hxtweb.js"
          sendResponse pSocket, "200 OK", "text/javascript; charset=utf-8", url ("binfile:" & sFolder & "/hxtweb.js")
@@ -211,9 +219,22 @@ private command routeRequest pSocket, pBody
    end switch
 end routeRequest
 
+private function busyHTML
+   return "<!doctype html><meta charset=utf-8><title>Busy</title>" & \
+         "<p style='font:15px system-ui;margin:3em'>This app is at its limit of visitors just now. Please try again in a minute.</p>"
+end busyHTML
+
 private command sendResponse pSocket, pStatus, pType, pBody
+   local tExtra
+   -- A page may only load its own script and images, and may not be shown
+   -- inside another site's page.
+   if pType begins with "text/html" then
+      put "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'" & crlf into tExtra
+   end if
    write "HTTP/1.1" && pStatus & crlf & \
          "Content-Type:" && pType & crlf & \
+         "X-Content-Type-Options: nosniff" & crlf & \
+         "Referrer-Policy: no-referrer" & crlf & tExtra & \
          "Content-Length:" && the number of bytes in pBody & crlf & \
          "Cache-Control: no-store" & crlf & \
          "Connection: close" & crlf & crlf to socket pSocket
@@ -268,9 +289,9 @@ private command serveImage pSocket, pParams
    sendResponse pSocket, "200 OK", tType, tData
 end serveImage
 
-private function pageHTML pID
+private function pageHTML
    local tTitle
-   put the title of stack sSessions[pID]["stack"] into tTitle
+   put the title of stack sTemplate into tTitle
    if tTitle is empty then put sTemplate into tTitle
    replace "&" with "&amp;" in tTitle
    replace "<" with "&lt;" in tTitle
@@ -278,7 +299,6 @@ private function pageHTML pID
          "<meta name=" & quote & "viewport" & quote & " content=" & quote & "width=device-width, initial-scale=1" & quote & ">" & \
          "<title>" & tTitle & "</title></head><body>" & \
          "<div id=" & quote & "hxt-stage" & quote & "></div>" & \
-         "<script>window.HXT_SESSION=" & quote & pID & quote & ";</script>" & \
          "<script src=" & quote & "/hxtweb.js" & quote & "></script></body></html>"
 end pageHTML
 
@@ -385,7 +405,15 @@ end endSession
 private command openStream pSocket, pParams
    local tID, tOld
    put pParams["s"] into tID
-   if sSessions[tID] is not an array then
+   if tID is empty then
+      -- a new visitor: this is where their copy of the stack is made
+      if the number of elements in sSessions >= maxSessions() then
+         sendResponse pSocket, "503 Service Unavailable", "text/plain", "busy"
+         exit openStream
+      end if
+      put newSession() into tID
+   else if sSessions[tID] is not an array then
+      -- a browser coming back after its session has been retired
       sendResponse pSocket, "410 Gone", "text/plain", "no such session"
       exit openStream
    end if
@@ -403,6 +431,8 @@ private command openStream pSocket, pParams
    put tID into sStreams[pSocket]
    -- a pending read is what lets the engine notice the browser going away
    read from socket pSocket with message "hxtwStreamData"
+   -- first the session's name, which the browser quotes in everything it sends
+   pushMessage tID, "{" & quote & "t" & quote & ":" & quote & "hello" & quote & "," & quote & "s" & quote & ":" & quote & tID & quote & "}"
    put takeSnapshot(sSessions[tID]["stack"]) into sSessions[tID]["snap"]
    pushMessage tID, initJSON(sSessions[tID]["snap"])
 end openStream
@@ -421,8 +451,20 @@ on socketError pSocket
    dropSocket pSocket
 end socketError
 
+-- Sent for a connection that has been silent for the timeout interval. An
+-- event stream is meant to be quiet; anything else is a request that was
+-- never finished, and is dropped so it cannot hold a connection open.
 on socketTimeout pSocket
+   if sStreams[pSocket] is empty then
+      delete variable sRequests[pSocket]
+      close socket pSocket
+   end if
 end socketTimeout
+
+private function maxBodyBytes
+   if sMaxBody is a number then return sMaxBody
+   return kMaxBodyBytes
+end maxBodyBytes
 
 private function maxSessions
    if sMaxSessions is a number then return sMaxSessions
@@ -450,8 +492,15 @@ private command pushMessage pID, pJSON
    local tSocket
    put sSessions[pID]["socket"] into tSocket
    if tSocket is empty then exit pushMessage
-   write textEncode("data: " & pJSON & return & return, "UTF-8") to socket tSocket
+   -- With a callback the engine sends the data in the background. Without
+   -- one, a message bigger than the connection's buffer (a few hundred KB)
+   -- stopped part-way and held up every later reply until something else
+   -- happened on a socket.
+   write textEncode("data: " & pJSON & return & return, "UTF-8") to socket tSocket with message "hxtwPushed"
 end pushMessage
+
+on hxtwPushed
+end hxtwPushed
 
 -- Sends whatever changed in a session's stack since the last look.
 private command flushSession pID
@@ -586,6 +635,17 @@ private command handleEvent pSocket, pParams
       exit handleEvent
    end if
    put sSessions[tID]["stack"] into tStack
+   
+   -- no person clicks or types this fast; a script hammering the server does
+   if sSessions[tID]["second"] is not the seconds then
+      put the seconds into sSessions[tID]["second"]
+      put 0 into sSessions[tID]["events"]
+   end if
+   add 1 to sSessions[tID]["events"]
+   if sSessions[tID]["events"] > kEventsPerSecond then
+      sendResponse pSocket, "429 Too Many Requests", "text/plain", "slow down"
+      exit handleEvent
+   end if
    
    if pParams["msg"] is "dialog" then
       -- the answer to a webAnswer or webAsk that a handler is waiting on
@@ -824,6 +884,16 @@ end isWebApp
 command hxtWebSetMaxSessions pCount
    put pCount into sMaxSessions
 end hxtWebSetMaxSessions
+
+-- The most a browser may send in one event, in megabytes (default 1). What
+-- a browser sends is the text typed or pasted into fields since its last
+-- event, so this is in effect the largest paste the app accepts. A visitor
+-- who exceeds it is told so. Capped at 64.
+command hxtWebSetMaxRequestMB pMegabytes
+   if pMegabytes is a number and pMegabytes > 0 then
+      put round(min(pMegabytes, 64) * 1000000) into sMaxBody
+   end if
+end hxtWebSetMaxRequestMB
 
 -- How a resizable stack is resized in the browser:
 --   "grip"    it opens at its own size and has a corner to drag (default)

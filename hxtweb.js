@@ -5,7 +5,7 @@
   'use strict';
 
   var SVG = 'http://www.w3.org/2000/svg';
-  var session = window.HXT_SESSION;
+  var session = null;   // named by the server when the stream opens
   var stage = document.getElementById('hxt-stage');
   var controls = {};   // id -> { kind, style, el, input, text, ... }
   var dirty = {};      // parameters waiting to go with the next event
@@ -42,6 +42,9 @@
       'padding:2px 6px;border-bottom:1px solid #b4b4b4}' +
     '#hxt-stage .hxt-list table{table-layout:fixed}' +
     '#hxt-stage .hxt-list td{padding:2px 6px;white-space:pre;overflow:hidden;text-overflow:ellipsis}' +
+    '#hxt-notice{display:none;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10;' +
+      'max-width:min(560px,90vw);padding:10px 16px;border-radius:8px;background:#3a2f1f;color:#fff;' +
+      'font:13px -apple-system,"Segoe UI",system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.25)}' +
     'dialog.hxt-dialog{border:1px solid #b4b4b4;border-radius:8px;padding:18px 20px;min-width:260px;max-width:440px;' +
       'font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
     'dialog.hxt-dialog p{margin:0 0 14px;white-space:pre-wrap}' +
@@ -57,8 +60,35 @@
     return CSS.supports('color', value) ? value : '';
   }
 
+  // A short message across the top of the page, for things the visitor needs
+  // to know that the stack itself cannot tell them.
+  var noticeTimer = null;
+  function tell(text) {
+    var bar = document.getElementById('hxt-notice');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'hxt-notice';
+      document.body.appendChild(bar);
+    }
+    bar.textContent = text;
+    bar.style.display = 'block';
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(function () { bar.style.display = 'none'; }, 8000);
+  }
+
+  // Sends one event. If the server refuses it, the page and the server no
+  // longer agree about what has happened, so the visitor is told.
   function post(body) {
-    return fetch('/event', { method: 'POST', body: body });
+    return fetch('/event', { method: 'POST', body: body }).then(function (response) {
+      if (response.status === 413) {
+        tell('That was too much text to send at once, so the app did not receive it. Try a smaller amount.');
+      } else if (response.status === 429) {
+        tell('Too many actions at once: some were not received. Please wait a moment and try again.');
+      } else if (response.status === 410) {
+        tell('This session has ended. Reload the page to start a new one.');
+      }
+      return response;
+    });
   }
 
   // Events go one at a time, in order, each carrying the edits made since
@@ -641,22 +671,36 @@
     }
   }, { passive: false });
 
-  var stream = new EventSource('/events?s=' + encodeURIComponent(session));
+  // The stream is what makes a session: the server creates one when it opens
+  // and names it in its first message. If the connection drops, the same
+  // session is asked for again; the server keeps it for a short while.
+  var stream = null;
   var failures = 0;
-  stream.onopen = function () { failures = 0; };
-  stream.onerror = function () {
-    // The browser retries by itself. If the session has gone for good
-    // (server restarted, or it expired) stop, and say so.
-    failures += 1;
-    if (failures < 3) return;
-    stream.close();
-    var notice = document.createElement('p');
-    notice.textContent = 'This session has ended. Reload the page to start a new one.';
-    document.body.insertBefore(notice, stage);
-  };
-  stream.onmessage = function (event) {
+
+  function connect() {
+    stream = new EventSource('/events' + (session ? '?s=' + encodeURIComponent(session) : ''));
+    stream.onopen = function () { failures = 0; };
+    stream.onerror = function () {
+      stream.close();
+      failures += 1;
+      if (failures < 4) {
+        setTimeout(connect, 700 * failures);
+        return;
+      }
+      var notice = document.createElement('p');
+      notice.textContent = session
+        ? 'This session has ended. Reload the page to start a new one.'
+        : 'This app cannot take another visitor just now. Please try again in a minute.';
+      document.body.insertBefore(notice, stage);
+    };
+    stream.onmessage = receive;
+  }
+
+  function receive(event) {
     var message = JSON.parse(event.data);
-    if (message.t === 'stage') {
+    if (message.t === 'hello') {
+      session = message.s;
+    } else if (message.t === 'stage') {
       sized(message.w, message.h);
       stage.style.background = colour(message.bg);
     } else if (message.t === 'init') {
@@ -679,5 +723,7 @@
     } else if (message.t === 'dialog') {
       dialog(message);
     }
-  };
+  }
+
+  connect();
 })();

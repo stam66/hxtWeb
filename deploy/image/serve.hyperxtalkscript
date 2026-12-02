@@ -19,6 +19,8 @@ app.conf holds "name = value" lines:
    resize        grip (default), window or none
    idle          seconds a session is kept after its browser has gone
    max_sessions  how many visitors at once (default 200)
+   max_request_mb  the largest event a browser may send, in MB (default 1);
+                 in effect the largest paste into a field
 */
 
 on startup
@@ -72,6 +74,7 @@ on startup
       if tConf["resize"] is not empty then hxtWebSetResize tConf["resize"]
       if tConf["idle"] is a number then hxtWebSetIdleSeconds tConf["idle"]
       if tConf["max_sessions"] is a number then hxtWebSetMaxSessions tConf["max_sessions"]
+      if tConf["max_request_mb"] is a number then hxtWebSetMaxRequestMB tConf["max_request_mb"]
 
       hxtWebStart tStack, 8765
       if the result is not empty then throw the result

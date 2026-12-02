@@ -29,11 +29,13 @@ let errors = 0;
 let pushes = 0;
 
 async function user(stopAt) {
-  const page = await (await fetch(url + '/')).text();
-  const session = /HXT_SESSION="([^"]+)"/.exec(page)[1];
+  await (await fetch(url + '/')).text();
 
-  // Keep the event stream open, as a browser would, and find the button.
-  const stream = await fetch(url + '/events?s=' + session);
+  // Open the event stream, as a browser would: that is what creates the
+  // session, which the server names in its first message.
+  const stream = await fetch(url + '/events');
+  if (stream.status !== 200) throw new Error('stream refused: ' + stream.status);
+  let session = null;
   const reader = stream.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -49,6 +51,7 @@ async function user(stopAt) {
           const message = JSON.parse(buffer.slice(6, end));
           buffer = buffer.slice(end + 2);
           pushes += 1;
+          if (message.t === 'hello') session = message.s;
           if (message.t === 'init' && controlId === null) {
             const found = message.c.find((c) => (c.label || '').startsWith(button));
             controlId = found ? found.id : -1;

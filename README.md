@@ -10,9 +10,8 @@ long-running engine, in the way Xojo web apps work.
 - Whatever the script changed is pushed back to that browser over
   Server-Sent Events, with no page reload.
 
-This is a throwaway slice to test the idea, not a framework. It has no TLS,
-no authentication and no request limits, and it listens on every network
-interface. Do not expose it to the internet.
+This is a throwaway slice to test the idea, not a framework. It speaks plain HTTP and has no
+login, so it belongs behind an HTTPS front end; see "Limits and protections".
 
 ## Files
 
@@ -48,6 +47,8 @@ Environment variables:
 - `HXTWEB_IDLE`: seconds a session is kept after its browser has gone (default 30)
 - `HXTWEB_BACKGROUND`: milliseconds per sweep for re-checking quiet sessions (default 5, 0 for off)
 - `HXTWEB_RESIZE`: `grip`, `window` or `none` (see "Size and resizing")
+- `HXTWEB_MAX`: visitors served at once (default 200)
+- `HXTWEB_MAX_REQUEST_MB`: the largest event a browser may send (default 1)
 - `HXTWEB_LOG`: print a status line (sessions, stacks, memory) every this many seconds
 
 On a Linux server the engine needs the X11 client libraries and at least one
@@ -93,8 +94,9 @@ One command puts an app on a Linux server and starts it, with HTTPS:
 The data grid library and the geometry manager are supplied automatically
 when the stack uses them. Other `app.conf` settings, all optional: `stack`
 (if the folder has more than one), `resize` (`grip`, `window` or `none`),
-`idle` (seconds a session outlives its browser) and `max_sessions` (visitors
-at once, default 200; the rest see a "busy" page).
+`idle` (seconds a session outlives its browser), `max_sessions` (visitors
+at once, default 200; the rest see a "busy" page) and `max_request_mb` (the
+largest paste accepted, default 1).
 
 The server needs Docker and nothing else; the script says how to install it
 if it is missing. Point the domain's DNS at the server first and the
@@ -150,9 +152,39 @@ A data grid needs the data grid library in memory. A standalone built by the
 IDE carries it; when running a stack file directly, name the library in
 `HXTWEB_LIBS`.
 
+## Limits and protections
+
+hxtWeb is meant to sit behind a front end that provides HTTPS (the deploy
+tools set up Caddy for this). Within that, it protects itself as follows:
+
+- **A session is made only when a browser's script connects.** Fetching the
+  page alone, as crawlers and link previews do, costs nothing.
+- **A limit on visitors at once** (`max_sessions`, default 200). Beyond it
+  people get a "busy" page.
+- **A limit on events**: 40 a second from one visitor; more are refused.
+  This is per visitor, not for the app as a whole, and is far above what a
+  person produces (typing is sent when it pauses, not key by key).
+- **A limit on request size**: 1 MB by default (`max_request_mb`). What a
+  browser sends is the text typed or pasted into fields since its last
+  event, so this is in effect the largest paste the app accepts.
+
+When an event is refused for either reason, the visitor sees a message
+saying so, since the page and the server would otherwise disagree silently.
+- **Stalled connections are dropped** after 20 seconds of silence.
+- **Browser rules**: a page may only load its own script and images, and
+  cannot be embedded in another site's page.
+- **Session names** are random and cannot be guessed; a retired or unknown
+  one is refused.
+- **Only known events reach scripts**, and only for controls on the card
+  the browser is showing.
+
+There is no login or user accounts: anyone who can reach an app can use it.
+An app that needs that has to do it in its own stack for now.
+
 ## When a session starts
 
-Each visitor's copy of the stack is opened invisibly and sent `preOpenStack`,
+A visitor's copy of the stack is made when their browser connects. It is
+opened invisibly and sent `preOpenStack`,
 `openStack`, `preOpenCard` and `openCard`, as if it had just been opened on
 the desktop, so start-up code (`start using` a library, filling in fields) runs once per
 visitor. Nothing is sent when a session ends: `closeStack` handlers written

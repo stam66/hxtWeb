@@ -18,6 +18,8 @@ Environment:
                   (default 5; 0 turns the safety net off)
    HXTWEB_RESIZE  how a resizable stack is resized: "grip" (a corner to drag,
                   the default), "window" (follows the browser window) or "none"
+   HXTWEB_MAX     how many visitors are served at once (default 200)
+   HXTWEB_MAX_REQUEST_MB  the largest event a browser may send (default 1)
    HXTWEB_LOG     print a status line every this many seconds
 */
 
@@ -68,6 +70,8 @@ on startup
       end if
       
       if $HXTWEB_IDLE is not empty then hxtWebSetIdleSeconds $HXTWEB_IDLE
+      if $HXTWEB_MAX is not empty then hxtWebSetMaxSessions $HXTWEB_MAX
+      if $HXTWEB_MAX_REQUEST_MB is not empty then hxtWebSetMaxRequestMB $HXTWEB_MAX_REQUEST_MB
       if $HXTWEB_RESIZE is not empty then hxtWebSetResize $HXTWEB_RESIZE
       -- (empty counts as 0, so an unset variable has to be ruled out first)
       if $HXTWEB_GRIDTABLES is not empty and $HXTWEB_GRIDTABLES is 0 then hxtWebSetGridTables false

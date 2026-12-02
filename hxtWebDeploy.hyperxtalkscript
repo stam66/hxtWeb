@@ -22,7 +22,7 @@ macOS and Linux only for now: the copy uses tar and ssh through /bin/sh.
 
 -- Raise this when the window's layout changes, so that a saved copy of the
 -- window rebuilds itself the next time it opens.
-constant kWindowVersion = 2
+constant kWindowVersion = 3
 constant kSSH = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
 
 local sBusy        -- a job is running
@@ -97,6 +97,14 @@ private command buildWindow
    create field "max"
    set the rect of field "max" to 150,162,220,186
    set the text of field "max" to 200
+   
+   create field "label maxmb"
+   lookLikeLabel "label maxmb"
+   set the rect of field "label maxmb" to 250,166,400,188
+   set the text of field "label maxmb" to "Largest paste (MB)"
+   create field "maxmb"
+   set the rect of field "maxmb" to 400,162,470,186
+   set the text of field "maxmb" to 1
 
    makeLabel "Libraries", 202
    create field "libs"
@@ -153,11 +161,14 @@ end lookLikeLabel
 -- The stacks that could be deployed: open ones that have been saved, and
 -- are neither part of the IDE nor this window.
 private command listStacks
-   local tList, tStack, tFile, tChosen
+   local tList, tStack, tFile, tChosen, tIDE
+   put ideFolder() into tIDE
    repeat for each line tStack in the openStacks
-      if tStack begins with "rev" or tStack is the short name of me then next repeat
+      if tStack begins with "rev" or tStack begins with "ide" or tStack is the short name of me then next repeat
       put the effective filename of stack tStack into tFile
       if tFile is empty or the mainStack of stack tStack is not tStack then next repeat
+      -- the IDE's own windows (the Message Box, for one) are not candidates
+      if tIDE is not empty and tFile begins with tIDE then next repeat
       if tFile ends with "script" then next repeat
       put tFile & return after tList
    end repeat
@@ -176,6 +187,7 @@ private command chooseStack pFile
    put sPrefs[pFile]["domain"] into field "domain" of me
    put sPrefs[pFile]["server"] into field "server" of me
    if sPrefs[pFile]["max"] is a number then put sPrefs[pFile]["max"] into field "max" of me
+   if sPrefs[pFile]["maxmb"] is a number then put sPrefs[pFile]["maxmb"] into field "maxmb" of me
    if sPrefs[pFile]["resize"] is not empty then set the label of button "resize" of me to sPrefs[pFile]["resize"]
    showLibraries
 end chooseStack
@@ -245,6 +257,7 @@ private function windowSettings
    put tSettings["domain"] into field "domain" of me
    put word 1 to -1 of field "server" of me into tSettings["server"]
    put word 1 of field "max" of me into tSettings["max"]
+   put word 1 of field "maxmb" of me into tSettings["maxmb"]
    switch the label of button "resize" of me
       case "Follow the browser window"
          put "window" into tSettings["resize"]
@@ -263,6 +276,7 @@ private command rememberWindow
    put field "domain" of me into sPrefs[sStackFile]["domain"]
    put field "server" of me into sPrefs[sStackFile]["server"]
    put field "max" of me into sPrefs[sStackFile]["max"]
+   put field "maxmb" of me into sPrefs[sStackFile]["maxmb"]
    put the label of button "resize" of me into sPrefs[sStackFile]["resize"]
    savePrefs
 end rememberWindow
@@ -383,7 +397,8 @@ end ideFolder
 -- Deploying
 --
 -- pSettings: "stack" (file), "domain", "server" (user@host, or "local" for
--- this computer), "resize", "max", "libs" (file paths, one per line).
+-- this computer), "resize", "max" (visitors), "maxmb" (largest request),
+-- "libs" (file paths, one per line).
 -- The result is empty on success, otherwise what went wrong.
 
 command hxtDeploy pSettings
@@ -516,6 +531,7 @@ private function stageFolder pSettings, pName
    put "domain = " & pSettings["domain"] & return into tConf
    if pSettings["resize"] is not empty then put "resize = " & pSettings["resize"] & return after tConf
    if pSettings["max"] is a number then put "max_sessions = " & pSettings["max"] & return after tConf
+   if pSettings["maxmb"] is a number then put "max_request_mb = " & pSettings["maxmb"] & return after tConf
    put tConf into url ("file:" & tApp & "/app.conf")
    return tStage
 end stageFolder
