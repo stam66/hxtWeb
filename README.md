@@ -42,6 +42,7 @@ Environment variables:
 - `HXTWEB_PORT`: port to listen on (default 8765)
 - `HXTWEB_STACK`: path of a stack file to serve instead of the demo
 - `HXTWEB_DEMO`: `controls` serves a second built-in stack showing lists, styled text, shapes and dialogs
+- `HXTWEB_EXTENSIONS`: folders of extension modules (widgets), separated by colons
 - `HXTWEB_LIBS`: libraries to load first, separated by colons (see "When a session starts")
 - `HXTWEB_BENCH`: clone the stack this many times, print the cost, and quit
 - `HXTWEB_IDLE`: seconds a session is kept after its browser has gone (default 30)
@@ -138,13 +139,29 @@ droplet, with an `sslip.io` address for the certificate).
 | Line, polygon, curve, regular polygon | drawn from its points | none |
 | Image, filled shape | image, shape | `mouseDown`, `mouseUp` |
 | Group | clips its contents | none |
+| Icon widget (SVG path) | the same path, drawn as SVG in its colour | `mouseDown`, `mouseUp` |
+| Segmented control widget | a row of buttons, the chosen ones highlighted | `hiliteChanged` |
+| Switch widget | a switch | `hiliteChanged` |
+| Any other widget | a picture of it, refreshed when its properties change | `mouseDown`, `mouseUp` |
 
 Only colours the stack's author set are sent. Colours that come from the
 server's own system theme (dark mode, for one) are left out.
 
-Not drawn: widgets. Editing a cell in a table-style data grid is not
-supported; curves are drawn with straight segments. Menu accelerators,
-mnemonics and tags (`/K`, `&`, `|tag`) are not interpreted.
+Editing a cell in a table-style data grid is not supported; curves are
+drawn with straight segments. Menu accelerators, mnemonics and tags (`/K`,
+`&`, `|tag`) are not interpreted.
+
+**Widgets.** A widget only works once its extension module is loaded, which
+the IDE does for you and a bare engine does not. The deploy tools load the
+modules a stack uses, with the modules those depend on, from the ones shipped
+with the engine and from an `extensions/` folder in the app folder (one
+folder per extension, each with its `module.lcm` and `manifest.xml`). When
+running a stack file directly, name the folders in `HXTWEB_EXTENSIONS`.
+
+A widget shown as a picture is display only: a click reaches its script as
+`mouseUp`, but not the widget's own handling of where it was clicked. A
+picture does not move by itself either (a clock shows the time it was
+drawn). Widgets that draw with the graphics card cannot be shown.
 
 `go to card` works: the page is rebuilt with the new card.
 
@@ -289,5 +306,7 @@ With the library loaded, the function `isWebApp()` gives the same answer.
 - A proper colour picker. `answer color` currently shows the browser's own
   colour control inside a dialog, which needs a second click to open and
   looks different in every browser.
-- Widgets. A picture of each widget was tried as a fallback, but widgets
-  draw blank in a headless engine.
+- More widgets as real web controls (header and navigation bars, the
+  browser widget, the tree view); today they are pictures.
+- Sending a stack's own widgets from the IDE deploy window (for now, put
+  them in the app folder's `extensions/` by hand).

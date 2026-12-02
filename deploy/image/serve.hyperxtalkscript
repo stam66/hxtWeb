@@ -7,11 +7,13 @@ The launcher used on a server. It serves the app found in one folder (the
       MyApp.hyperxtalk      the stack (any one stack file)
       app.conf              settings, all optional
       libs/                 libraries the stack needs, if any
+      extensions/           widgets of your own, if any (a folder each)
 
 Libraries are loaded without being asked for:
  - everything in libs/ (a script library is also put in use);
  - the data grid library, if the stack has a data grid;
- - the geometry manager, if the stack was laid out with it.
+ - the geometry manager, if the stack was laid out with it;
+ - the modules of the widgets the stack uses.
 
 app.conf holds "name = value" lines:
    domain        the web address (read by the deploy scripts, not here)
@@ -24,7 +26,7 @@ app.conf holds "name = value" lines:
 */
 
 on startup
-   local tSite, tFolder, tConf, tStackFile, tStack, tFile, tGrid, tGeometry, tIDE, tError
+   local tSite, tFolder, tConf, tStackFile, tStack, tFile, tGrid, tGeometry, tIDE, tError, tExtensions
    try
       set the itemDelimiter to slash
       put item 1 to -2 of the effective filename of me into tFolder
@@ -58,6 +60,14 @@ on startup
       if there is not a file (tSite & "/" & tStackFile) then
          throw "no stack file found in" && tSite
       end if
+      -- Widgets are extension modules, and need loading before the stack
+      -- too: the ones shipped with the engine, and any in the app's own
+      -- extensions/ folder (one folder per extension, as the IDE keeps them).
+      put $HXTWEB_EXTENSIONS into tExtensions
+      if tExtensions is empty then put "/opt/hxt/extensions" into tExtensions
+      put return & tSite & "/extensions" after tExtensions
+      hxtWebLoadExtensions tExtensions, hxtWebExtensionsIn(tSite & "/" & tStackFile, tExtensions)
+      
       -- What the IDE would have provided. These go in before the stack: a
       -- data grid loaded while its library is missing stays without it.
       examineFile tSite & "/" & tStackFile, tGrid, tGeometry

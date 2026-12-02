@@ -20,7 +20,7 @@ constant kIdleSeconds = 30
 constant kMaxSessions = 200
 constant kEventsPerSecond = 40
 constant kMaxBodyBytes = 1000000
-constant kEvents = "mouseUp,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked"
+constant kEvents = "mouseUp,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked,hiliteChanged"
 
 local sTemplate      -- short name of the stack that sessions are cloned from
 local sFolder        -- folder holding hxtweb.js
@@ -41,6 +41,7 @@ local sGridTables    -- false: data grids are drawn from their own controls
 local sResize        -- "grip" (default), "window" or "none"
 local sMaxSessions   -- overrides kMaxSessions when set
 local sMaxBody       -- overrides kMaxBodyBytes when set
+local sExtensions    -- [kind]["folder"], ["props"]: extension modules loaded here
 local sIdleSeconds   -- overrides kIdleSeconds when set
 
 ------------------------------------------------------------------------
@@ -265,7 +266,23 @@ private command serveImage pSocket, pParams
    local tID, tControl, tData, tType, tFile
    put pParams["s"] into tID
    put pParams["id"] into tControl
-   if sSessions[tID] is an array and sSessions[tID]["snap"]["c"][tControl]["kind"] is "image" then
+   if sSessions[tID] is an array and sSessions[tID]["snap"]["c"][tControl]["kind"] is "widget" then
+      -- A widget with no web equivalent is shown as a picture of itself. On
+      -- a Mac it is taken at twice its size, to stay sharp on dense screens;
+      -- on Linux a scaled picture comes out with its text squashed together,
+      -- so there it is taken at its own size.
+      put the long id of control id tControl of stack sSessions[tID]["stack"] into tFile
+      if the platform is "MacOS" then
+         try
+            export snapshot from tFile at size (the width of tFile * 2),(the height of tFile * 2) to tData as PNG
+         end try
+      end if
+      if tData is empty then
+         try
+            export snapshot from tFile to tData as PNG
+         end try
+      end if
+   else if sSessions[tID] is an array and sSessions[tID]["snap"]["c"][tControl]["kind"] is "image" then
       put the text of control id tControl of stack sSessions[tID]["stack"] into tData
       if tData is empty then
          put the filename of control id tControl of stack sSessions[tID]["stack"] into tFile
@@ -700,6 +717,19 @@ private command handleEvent pSocket, pParams
             set the label of tRef to pParams[tKey]
             put the label of tRef into sSessions[tID]["snap"]["c"][tControl]["label"]
          end if
+      else if tKey begins with "w_" and tKind is "widget" then
+         -- the new state of a segmented control or a switch
+         try
+            if sSessions[tID]["snap"]["c"][tControl]["style"] is "com.livecode.widget.segmented" then
+               if matchText(pParams[tKey], "^[0-9,]*$") then
+                  set the hilitedItems of tRef to pParams[tKey]
+                  put the hilitedItems of tRef into sSessions[tID]["snap"]["c"][tControl]["hilited"]
+               end if
+            else if sSessions[tID]["snap"]["c"][tControl]["style"] is "com.livecode.widget.switchbutton" then
+               set the highlight of tRef to (pParams[tKey] is "true")
+               put the highlight of tRef into sSessions[tID]["snap"]["c"][tControl]["hilite"]
+            end if
+         end try
       else if tKey begins with "l_" and sSessions[tID]["snap"]["c"][tControl]["list"] is true then
          if pParams[tKey] is an integer then
             set the hilitedLines of tRef to pParams[tKey]
@@ -884,6 +914,84 @@ end isWebApp
 command hxtWebSetMaxSessions pCount
    put pCount into sMaxSessions
 end hxtWebSetMaxSessions
+
+-- Widgets
+--
+-- A widget is an extension module, and until its module is loaded it is an
+-- empty placeholder. The IDE and built standalones load modules for you; a
+-- bare engine does not. So before the stack is loaded:
+--
+--    hxtWebLoadExtensions tFolders, hxtWebExtensionsIn(tStackFile, tFolders)
+--
+-- tFolders lists, one per line, folders that hold one folder per extension
+-- (as the IDE's Extensions folder does), each with its module.lcm and
+-- manifest.xml. The modules a widget requires are loaded first.
+
+-- The extensions found in pFolders that a stack file mentions.
+function hxtWebExtensionsIn pStackFile, pFolders
+   local tData, tFolder, tKind, tFound
+   put url ("binfile:" & pStackFile) into tData
+   repeat for each line tFolder in pFolders
+      if there is not a folder tFolder then next repeat
+      repeat for each line tKind in foldersIn(tFolder)
+         if char 1 of tKind is "." then next repeat
+         if there is not a file (tFolder & "/" & tKind & "/module.lcm") then next repeat
+         if tData contains tKind and tKind is not among the lines of tFound then put tKind & return after tFound
+      end repeat
+   end repeat
+   delete the last char of tFound
+   return tFound
+end hxtWebExtensionsIn
+
+command hxtWebLoadExtensions pFolders, pKinds
+   local tKind
+   repeat for each line tKind in pKinds
+      loadExtension tKind, pFolders
+   end repeat
+end hxtWebLoadExtensions
+
+private command loadExtension pKind, pFolders
+   local tFolder, tHome, tLine, tModule, tResources
+   if sExtensions[pKind] is an array then exit loadExtension
+   repeat for each line tFolder in pFolders
+      if there is a file (tFolder & "/" & pKind & "/module.lcm") then
+         put tFolder & "/" & pKind into tHome
+         exit repeat
+      end if
+   end repeat
+   -- modules built into the engine (com.livecode.canvas...) have no folder
+   if tHome is empty then exit loadExtension
+   put tHome into sExtensions[pKind]["folder"]
+   set the itemDelimiter to quote
+   repeat for each line tLine in url ("file:" & tHome & "/manifest.xml")
+      if tLine contains "<requires name=" then
+         loadExtension item 2 of tLine, pFolders
+         set the itemDelimiter to quote
+      else if tLine contains "<property name=" then
+         put item 2 of tLine & return after sExtensions[pKind]["props"]
+      end if
+   end repeat
+   if pKind is among the lines of the loadedExtensions then exit loadExtension
+   put tHome & "/module.lcm" into tModule
+   put tHome & "/resources" into tResources
+   if there is a folder tResources then
+      load extension from file tModule with resource path tResources
+   else
+      load extension from file tModule
+   end if
+   if the result is not empty then
+      write "hxtWeb: could not load" && pKind & ":" && the result & return to stderr
+   end if
+end loadExtension
+
+private function foldersIn pFolder
+   local tWas, tList
+   put the defaultFolder into tWas
+   set the defaultFolder to pFolder
+   put the folders into tList
+   set the defaultFolder to tWas
+   return tList
+end foldersIn
 
 -- The most a browser may send in one event, in megabytes (default 1). What
 -- a browser sends is the text typed or pasted into fields since its last
@@ -1206,6 +1314,9 @@ private function takeSnapshot pStack
                end try
             end if
             break
+         case "widget"
+            widgetLook tRef, tProps, tColors
+            break
          case "field"
             put the textFont of tRef into tProps["font"]
             put item 1 of the tabStops of tRef into tProps["tabs"]
@@ -1299,6 +1410,59 @@ private command gridLook pRef, @xProps
    put the dgProp["text color"] of pRef into xProps["color"]
    put the effective textSize of pRef into xProps["size"]
 end gridLook
+
+-- A widget is described by its kind. The common ones are redrawn as real
+-- web controls from their properties; any other is shown as a picture, with
+-- a fingerprint of its properties so the browser knows when to fetch a new
+-- one.
+private command widgetLook pRef, @xProps, @xColors
+   local tKind, tName, tValue, tAll, tError
+   put the kind of pRef into tKind
+   put tKind into xProps["style"]
+   try
+      switch tKind
+         case "com.livecode.widget.svgpath"
+            put the iconPath of pRef into xProps["path"]
+            put the fillRule of pRef into xProps["fillrule"]
+            put the angle of pRef into xProps["angle"]
+            put the flipped of pRef into xProps["flipped"]
+            put the maintainAspectRatio of pRef into xProps["aspect"]
+            put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]
+            break
+         case "com.livecode.widget.segmented"
+            put the itemLabels of pRef into xProps["labels"]
+            put the itemStyle of pRef into xProps["itemstyle"]
+            put the hilitedItems of pRef into xProps["hilited"]
+            put the multipleHilites of pRef into xProps["multiple"]
+            put the toggleHilites of pRef into xProps["toggle"]
+            put the cornerRadius of pRef into xProps["radius"]
+            if xProps["itemstyle"] is "icons" then
+               -- one drawing per item, in place of its label
+               repeat for each item tName in the itemIcons of pRef
+                  put iconSVGPathFromName(tName) & return after xProps["icons"]
+               end repeat
+               delete the last char of xProps["icons"]
+            end if
+            break
+         case "com.livecode.widget.switchbutton"
+            put the highlight of pRef into xProps["hilite"]
+            break
+         default
+            repeat for each line tName in sExtensions[tKind]["props"]
+               try
+                  put value("the" && tName && "of" && pRef) into tValue
+                  if tValue is an array then put arrayEncode(tValue) into tValue
+                  put tName & "=" & tValue & return after tAll
+               end try
+            end repeat
+            put md5Digest(tAll & xProps["rect"]) into tAll
+            get binaryDecode("H*", tAll, xProps["sig"])
+      end switch
+   catch tError
+      -- its module is not loaded: nothing can be said about it
+      put "missing" into xProps["sig"]
+   end try
+end widgetLook
 
 private command addTextLook pRef, @xProps, @xColors
    put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]

@@ -33,6 +33,21 @@
     '#hxt-stage img.hxt-graphic{pointer-events:auto}' +
     '#hxt-stage svg.hxt-graphic{overflow:visible}' +
     '#hxt-stage .hxt-flat{background:none;border:none}' +
+    '#hxt-stage svg.hxt-icon{overflow:visible;cursor:default}' +
+    '#hxt-stage img.hxt-picture{cursor:default}' +
+    '#hxt-stage .hxt-seg{display:flex;overflow:hidden;border:1px solid #9a9a9a;background:#fff}' +
+    '#hxt-stage .hxt-seg button{flex:1;min-width:0;border:0;border-left:1px solid #c4c4c4;background:none;' +
+      'font:inherit;color:inherit;padding:0 6px;cursor:pointer;display:flex;align-items:center;justify-content:center}' +
+    '#hxt-stage .hxt-seg button:first-child{border-left:0}' +
+    '#hxt-stage .hxt-seg button svg{height:60%;max-width:80%}' +
+    '#hxt-stage .hxt-seg .hxt-on{background:#2f6fdf;color:#fff}' +
+    '#hxt-stage .hxt-switch{display:block}' +
+    '#hxt-stage .hxt-switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}' +
+    '#hxt-stage .hxt-switch span{position:absolute;inset:0;border-radius:999px;background:#c9c9c9;transition:background .15s}' +
+    '#hxt-stage .hxt-switch span::after{content:"";position:absolute;top:2px;bottom:2px;left:2px;aspect-ratio:1;' +
+      'border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}' +
+    '#hxt-stage .hxt-switch input:checked+span{background:#34c759}' +
+    '#hxt-stage .hxt-switch input:checked+span::after{transform:translateX(calc(var(--hxt-travel,20px)))}' +
     '#hxt-stage textarea{resize:none}' +
     '#hxt-stage .hxt-list{overflow:auto;background:#fff;border:1px solid #b4b4b4;cursor:default;user-select:none}' +
     '#hxt-stage .hxt-list .hxt-row{padding:1px 6px;white-space:pre;min-height:1.2em}' +
@@ -168,6 +183,31 @@
       el.className = 'hxt-list';
       entry.table = document.createElement('table');
       el.appendChild(entry.table);
+    } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.svgpath') {
+      el = document.createElementNS(SVG, 'svg');
+      el.setAttribute('class', 'hxt-icon');
+      entry.icon = true;
+    } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.segmented') {
+      el = document.createElement('div');
+      el.className = 'hxt-seg';
+      entry.own = true;
+    } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.switchbutton') {
+      el = document.createElement('label');
+      el.className = 'hxt-switch';
+      entry.input = document.createElement('input');
+      entry.input.type = 'checkbox';
+      el.appendChild(entry.input);
+      el.appendChild(document.createElement('span'));
+      entry.input.addEventListener('change', function () {
+        dirty['w_' + c.id] = entry.input.checked;
+        send(c.id, 'hiliteChanged');
+      });
+    } else if (c.kind === 'widget') {
+      // any other widget: a picture of it, drawn by the server
+      el = document.createElement('img');
+      el.className = 'hxt-picture';
+      el.alt = '';
+      entry.picture = true;
     } else if (c.kind === 'scrollbar' && kindStyle === 'progress') {
       el = document.createElement('progress');
     } else if (c.kind === 'scrollbar') {
@@ -251,7 +291,7 @@
     entry.el = el;
     // On the desktop any control can be clicked, not just buttons: a locked
     // field, an image, a filled shape. Their scripts get the click too.
-    if (!entry.input && !entry.list && c.kind !== 'group' && c.kind !== 'datagrid') {
+    if (!entry.input && !entry.own && !entry.list && c.kind !== 'group' && c.kind !== 'datagrid') {
       el.addEventListener('click', function (event) {
         event.stopPropagation();
         send(c.id, 'mouseUp');
@@ -277,6 +317,10 @@
     }
     if (entry.kind === 'scrollbar' && entry.input) {
       entry.el.style.writingMode = entry.wide ? '' : 'vertical-lr';
+    }
+    if (entry.el.classList.contains('hxt-switch')) {
+      // how far the knob slides: the track's width less the knob's
+      entry.el.style.setProperty('--hxt-travel', Math.max(0, (r[2] - r[0]) - (r[3] - r[1])) + 'px');
     }
     if (entry.kind === 'group') {
       Object.keys(controls).forEach(function (other) {
@@ -347,6 +391,75 @@
     entry.hilited = hilited;
   }
 
+  // An icon widget: its path, scaled to fill the control.
+  function icon(entry) {
+    var el = entry.el;
+    el.textContent = '';
+    if (!entry.path) return;
+    var shape = document.createElementNS(SVG, 'path');
+    shape.setAttribute('d', entry.path);
+    shape.setAttribute('fill', colour(entry.color) || 'currentColor');
+    shape.setAttribute('fill-rule', entry.fillrule === 'even odd' || entry.fillrule === 'even-odd' ? 'evenodd' : 'nonzero');
+    el.appendChild(shape);
+    // the path is in its own units; fit the drawing area to it
+    var box = shape.getBBox();
+    if (box.width > 0 && box.height > 0) {
+      el.setAttribute('viewBox', box.x + ' ' + box.y + ' ' + box.width + ' ' + box.height);
+    }
+    el.setAttribute('preserveAspectRatio', entry.aspect === 'false' ? 'none' : 'xMidYMid meet');
+    var turn = Number(entry.angle) ? 'rotate(' + Number(entry.angle) + 'deg)' : '';
+    el.style.transform = (entry.flipped === 'true' ? 'scaleY(-1) ' : '') + turn;
+  }
+
+  // A segmented control: one button per item, the chosen ones highlighted.
+  function segments(entry) {
+    var el = entry.el;
+    el.textContent = '';
+    var labels = (entry.labels || '').split(',');
+    var icons = (entry.icons || '').split('\n');
+    var chosen = (entry.hilited || '').split(',').filter(Boolean);
+    el.style.borderRadius = (Number(entry.radius) || 6) + 'px';
+    labels.forEach(function (label, index) {
+      var number = String(index + 1);
+      var button = document.createElement('button');
+      button.type = 'button';
+      if (entry.itemstyle === 'icons' && icons[index]) {
+        var art = document.createElementNS(SVG, 'svg');
+        var shape = document.createElementNS(SVG, 'path');
+        shape.setAttribute('d', icons[index]);
+        shape.setAttribute('fill', 'currentColor');
+        art.appendChild(shape);
+        button.appendChild(art);
+        entry.fit = (entry.fit || []).concat([[art, shape]]);
+      } else {
+        button.textContent = label;
+      }
+      if (chosen.indexOf(number) >= 0) button.className = 'hxt-on';
+      button.addEventListener('click', function () {
+        var now = (entry.hilited || '').split(',').filter(Boolean);
+        var at = now.indexOf(number);
+        if (entry.multiple === 'true') {
+          if (at >= 0) now.splice(at, 1); else now.push(number);
+        } else if (at >= 0) {
+          if (entry.toggle === 'true') now = [];
+        } else {
+          now = [number];
+        }
+        now.sort(function (a, b) { return a - b; });
+        entry.hilited = now.join(',');
+        segments(entry);
+        dirty['w_' + entry.id] = entry.hilited;
+        send(entry.id, 'hiliteChanged');
+      });
+      el.appendChild(button);
+    });
+    (entry.fit || []).forEach(function (pair) {
+      var box = pair[1].getBBox();
+      if (box.width > 0) pair[0].setAttribute('viewBox', box.x + ' ' + box.y + ' ' + box.width + ' ' + box.height);
+    });
+    entry.fit = [];
+  }
+
   function draw(entry) {
     var el = entry.el;
     el.textContent = '';
@@ -369,6 +482,22 @@
     if (c.rect !== undefined) {
       entry.rect = c.rect.split(',').map(Number);
       place(c.id);
+    }
+    if (entry.kind === 'widget') {
+      if (entry.icon) {
+        ['path', 'color', 'fillrule', 'angle', 'flipped', 'aspect'].forEach(function (key) {
+          if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }
+        });
+        if (entry.redraw) { entry.redraw = false; icon(entry); }
+      } else if (entry.own) {
+        ['labels', 'icons', 'itemstyle', 'hilited', 'multiple', 'toggle', 'radius'].forEach(function (key) {
+          if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }
+        });
+        if (entry.redraw) { entry.redraw = false; segments(entry); }
+      } else if (entry.picture && (c.sig !== undefined || c.rect !== undefined)) {
+        if (c.sig !== undefined) entry.sig = c.sig;
+        el.src = '/img?s=' + encodeURIComponent(session) + '&id=' + entry.id + '&v=' + entry.sig + '-' + entry.rect.join('-');
+      }
     }
     if (entry.kind === 'scrollbar') {
       if (c.min !== undefined) el.min = c.min;

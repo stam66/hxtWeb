@@ -10,6 +10,8 @@ Environment:
    HXTWEB_LIBS    files to load first, separated by colons: library stacks
                   (the IDE's revdatagridlibrary.rev), script libraries (put
                   in use as well) and compiled extension modules (module.lcm)
+   HXTWEB_EXTENSIONS  folders of extension modules (widgets), separated by
+                  colons; the ones the stack uses are loaded
    HXTWEB_DEMO    "controls" serves a second built-in stack: list field,
                   styled text, link, shapes, scrollbar and web dialogs
    HXTWEB_BENCH   clone the stack this many times, print the cost, and quit
@@ -24,7 +26,7 @@ Environment:
 */
 
 on startup
-   local tFolder, tTemplate, tPort, tError, tLibrary
+   local tFolder, tTemplate, tPort, tError, tLibrary, tExtensions
    try
       set the itemDelimiter to slash
       put item 1 to -2 of the effective filename of me into tFolder
@@ -48,6 +50,15 @@ on startup
          end if
       end repeat
       set the itemDelimiter to slash
+      
+      -- Widget modules have to be loaded before the stack that uses them.
+      put replaceText($HXTWEB_EXTENSIONS, ":", return) into tExtensions
+      if tExtensions is not empty and $HXTWEB_STACK is not empty then
+         hxtWebLoadExtensions tExtensions, hxtWebExtensionsIn($HXTWEB_STACK, tExtensions)
+      else if tExtensions is not empty then
+         hxtWebLoadExtensions tExtensions, "com.livecode.widget.svgpath" & return & "com.livecode.widget.segmented" & return & \
+               "com.livecode.widget.switchbutton" & return & "com.livecode.widget.clock"
+      end if
       
       if $HXTWEB_STACK is not empty then
          lock messages
@@ -309,4 +320,45 @@ private command buildControlsDemo
    set the rect of field "status" to 20,285,500,311
    set the lockText of field "status" to true
    unlock messages
+   if "com.livecode.widget.switchbutton" is among the lines of the loadedExtensions then addWidgets
 end buildControlsDemo
+
+-- Widgets, when their modules have been loaded (HXTWEB_EXTENSIONS).
+private command addWidgets
+   local tSegments, tSwitch, tIcon
+   put "on hiliteChanged" & return & \
+         "   put " & q("Segment chosen: ") & " & the hilitedItemNames of me into field " & q("status") & return & \
+         "end hiliteChanged" into tSegments
+   put "on hiliteChanged" & return & \
+         "   put " & q("Switch is on: ") & " & the highlight of me into field " & q("status") & return & \
+         "end hiliteChanged" into tSwitch
+   put "on mouseUp" & return & \
+         "   put " & q("Icon clicked") & " into field " & q("status") & return & \
+         "end mouseUp" into tIcon
+   
+   lock messages
+   set the height of stack "hxtWebControls" to 400
+   set the defaultStack to "hxtWebControls"
+   
+   create widget "segments" as "com.livecode.widget.segmented"
+   set the rect of widget "segments" to 20,325,260,351
+   set the itemNames of widget "segments" to "day,week,month"
+   set the itemLabels of widget "segments" to "Day,Week,Month"
+   set the hilitedItems of widget "segments" to 2
+   set the script of widget "segments" to tSegments
+   
+   create widget "switch" as "com.livecode.widget.switchbutton"
+   set the rect of widget "switch" to 280,325,330,351
+   set the script of widget "switch" to tSwitch
+   
+   create widget "icon" as "com.livecode.widget.svgpath"
+   set the rect of widget "icon" to 350,321,384,355
+   set the iconPresetName of widget "icon" to "thumbs up"
+   set the foregroundColor of widget "icon" to "0,120,220"
+   set the script of widget "icon" to tIcon
+   
+   -- a widget with no web equivalent, shown as a picture
+   create widget "clock" as "com.livecode.widget.clock"
+   set the rect of widget "clock" to 420,315,480,375
+   unlock messages
+end addWidgets

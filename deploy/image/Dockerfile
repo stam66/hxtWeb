@@ -12,7 +12,8 @@ ADD ${ENGINE_URL} /tmp/hxt.AppImage
 # emulated machines too (it is harmless on real ones). From it we keep the
 # standalone engine, the libraries it was built against, and the three IDE
 # libraries that stacks commonly rely on (the data grid library is a small
-# stack plus a folder of scripts beside it).
+# stack plus a folder of scripts beside it), and the extension modules that
+# widgets need.
 RUN cd /tmp \
  && chmod +x hxt.AppImage \
  && printf '\000\000\000' | dd of=hxt.AppImage bs=1 seek=8 conv=notrunc 2> /dev/null \
@@ -20,6 +21,7 @@ RUN cd /tmp \
  && mkdir -p /opt/hxt/ide \
  && cp squashfs-root/usr/bin/Runtime/Linux/x86-64/Standalone /opt/hxt/engine \
  && cp -a squashfs-root/usr/lib /opt/hxt/lib \
+ && cp -a squashfs-root/usr/bin/Extensions /opt/hxt/extensions \
  && cp -a squashfs-root/usr/bin/Toolset/palettes/revdatagridlibrary /opt/hxt/ide/ \
  && cp squashfs-root/usr/bin/Toolset/palettes/revdatagridlibrary.rev \
        squashfs-root/usr/bin/Toolset/libraries/revcommonlibrary.livecodescript \
