@@ -35,7 +35,7 @@ if [ -n "$clash" ]; then
     echo "Two apps are set to the same web address:" >&2
     echo "$clash" >&2
     echo "Give one a different address, or remove the one you do not want:" >&2
-    echo "  rm -r $(pwd)/apps/NAME   and then run   $(pwd)/hxtweb-up.sh" >&2
+    echo "  rm -r $(pwd)/apps/NAME   and then run   sh $(pwd)/hxtweb-up.sh" >&2
     exit 1
 fi
 

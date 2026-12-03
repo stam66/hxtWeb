@@ -421,7 +421,7 @@ command hxtDeploy pSettings
    else
       put "echo " & quote & "Copying to" && pSettings["server"] & "..." & quote & return & \
             "tar -C " & quote & tStage & quote & " -czf - . | " & kSSH && pSettings["server"] && \
-            quote & "mkdir -p hxtweb && rm -rf hxtweb/image hxtweb/apps/" & tName & " && tar -C hxtweb -xzf -" & quote & return & \
+            quote & "mkdir -p hxtweb && rm -rf hxtweb/image hxtweb/apps/" & tName & " && tar -C hxtweb -xzf - && chmod +x hxtweb/hxtweb-up.sh" & quote & return & \
             kSSH && pSettings["server"] && quote & "sh hxtweb/hxtweb-up.sh" && tName & quote into tJob
    end if
    put runJob(tJob) into tOutput
