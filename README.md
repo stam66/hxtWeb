@@ -293,6 +293,11 @@ sizes are respected. `HXTWEB_RESIZE` (or `hxtWebSetResize`) chooses how:
 - `window`: the stack follows the size of the browser window;
 - `none`: the stack stays at its own size.
 
+Resizing is live: sizes are sent while the corner is dragged, and the
+contents follow. One size is on its way at a time (at most 25 a second),
+and the next is always the newest, so a slow server or a stack with a
+heavy `resizeStack` handler gives fewer steps, never a backlog.
+
 Stacks laid out with the IDE's geometry manager need its libraries loaded
 (`revcommonlibrary` and `revgeometrylibrary`, through `HXTWEB_LIBS`) for
 resizing to move anything. Without them `revUpdateGeometry` does nothing.

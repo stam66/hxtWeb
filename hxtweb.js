@@ -838,26 +838,73 @@
   // asks. In "grip" mode the stack has a corner to drag, like a window. In
   // "window" mode it follows the browser window. Either way the server sets
   // the stack's size and sends it resizeStack, and the result comes back.
+  //
+  // Sizes are sent while the corner is dragged, so the contents follow it.
+  // Only one is on its way at a time: the next goes when the server has
+  // answered, and it is always the newest. A slow server therefore means
+  // fewer steps, never a backlog.
   var known = { w: 0, h: 0 };
   var resizeMode = 'none';
+  var wanted = null;
+  var asking = false;
+  var dragging = false;
+  var settleTimer = null;
   var sizeTimer = null;
+  var lastSize = 0;
 
   function sized(w, h) {
     known = { w: Number(w), h: Number(h) };
+    // while the corner is held, the pointer decides the frame's size; the
+    // server's answer is on its way to being out of date
+    if (dragging) return;
     stage.style.width = known.w + 'px';
     stage.style.height = known.h + 'px';
   }
 
   function ask(w, h) {
-    w = Math.round(w);
-    h = Math.round(h);
-    if (resizeMode === 'none' || (w === known.w && h === known.h)) return;
-    clearTimeout(sizeTimer);
-    sizeTimer = setTimeout(function () {
-      var body = new URLSearchParams({ s: session, msg: 'resize', w: w, h: h });
-      queue = queue.then(function () { return post(body); }).catch(function () {});
-    }, 120);
+    if (resizeMode === 'none') return;
+    wanted = { w: Math.round(w), h: Math.round(h) };
+    sendSize();
   }
+
+  function sendSize() {
+    if (asking) return;
+    if (!wanted || (wanted.w === known.w && wanted.h === known.h)) {
+      wanted = null;
+      // settled: the server has the last word (it may have a size limit).
+      // Its answer can arrive a moment after the request returns.
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(function () {
+        if (!dragging && !asking && !wanted && known.w) sized(known.w, known.h);
+      }, 250);
+      return;
+    }
+    // no more than 25 a second, well inside what the server accepts
+    var wait = 40 - (Date.now() - lastSize);
+    if (wait > 0) {
+      clearTimeout(sizeTimer);
+      sizeTimer = setTimeout(sendSize, wait);
+      return;
+    }
+    lastSize = Date.now();
+    var body = new URLSearchParams({ s: session, msg: 'resize', w: wanted.w, h: wanted.h });
+    wanted = null;
+    asking = true;
+    queue = queue.then(function () { return post(body); }).catch(function () {}).then(function () {
+      asking = false;
+      sendSize();
+    });
+  }
+
+  stage.addEventListener('pointerdown', function (event) {
+    if (event.target === stage && resizeMode === 'grip') dragging = true;
+  });
+  window.addEventListener('pointerup', function () {
+    if (!dragging) return;
+    dragging = false;
+    ask(stage.clientWidth, stage.clientHeight);
+    sendSize();
+  });
 
   function fill() {
     if (resizeMode === 'window') ask(window.innerWidth - 50, window.innerHeight - 50);
