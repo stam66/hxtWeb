@@ -22,7 +22,7 @@ macOS and Linux only for now: the copy uses tar and ssh through /bin/sh.
 
 -- Raise this when the window's layout changes, so that a saved copy of the
 -- window rebuilds itself the next time it opens.
-constant kWindowVersion = 3
+constant kWindowVersion = 4
 constant kSSH = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
 
 local sBusy        -- a job is running
@@ -65,7 +65,7 @@ private command buildWindow
    lock messages
    set the title of me to "hxtWeb Deploy"
    set the width of me to 600
-   set the height of me to 640
+   set the height of me to 760
    set the resizable of me to false
    set the defaultStack to the short name of me
 
@@ -120,7 +120,7 @@ private command buildWindow
    lookLikeLabel "libsHelp"
    set the textSize of field "libsHelp" to 11
    set the rect of field "libsHelp" to 150,302,580,338
-   set the text of field "libsHelp" to "Highlighted libraries are sent with the stack. The data grid library and the geometry manager are supplied by the server."
+   set the text of field "libsHelp" to "Highlighted libraries and widgets are sent with the stack. The data grid library, the geometry manager and the standard widgets are supplied by the server."
    create button "Find again"
    set the rect of button "Find again" to 20,230,130,254
    create button "Add file..."
@@ -133,8 +133,22 @@ private command buildWindow
    lookLikeLabel "status"
    set the rect of field "status" to 20,350,450,376
 
+   makeLabel "On the server", 392
+   create field "apps"
+   set the rect of field "apps" to 150,388,470,468
+   set the lockText of field "apps" to true
+   set the listBehavior of field "apps" to true
+   set the vScrollbar of field "apps" to true
+   set the dontWrap of field "apps" to true
+   create button "Refresh"
+   set the rect of button "Refresh" to 480,388,580,410
+   create button "Show log"
+   set the rect of button "Show log" to 480,417,580,439
+   create button "Remove"
+   set the rect of button "Remove" to 480,446,580,468
+   
    create field "log"
-   set the rect of field "log" to 20,388,580,620
+   set the rect of field "log" to 20,482,580,740
    set the lockText of field "log" to true
    set the vScrollbar of field "log" to true
    set the textFont of field "log" to "Menlo"
@@ -196,6 +210,8 @@ private command showLibraries
    local tFound, tAll, tLine, tHilites, tCount
    put hxtDeployLibraries(sStackFile) into tFound
    put tFound into tAll
+   -- the stack's own widgets: listed by their folder
+   if hxtDeployExtensions(sStackFile) is not empty then put return & hxtDeployExtensions(sStackFile) after tAll
    repeat for each line tLine in sPrefs[sStackFile]["extra"]
       if tLine is not among the lines of tAll and there is a file tLine then put return & tLine after tAll
    end repeat
@@ -236,6 +252,18 @@ on mouseUp
       case "Check server"
          checkFromWindow
          break
+      case "Refresh"
+         appsFromWindow
+         break
+      case "Show log"
+         if the hilitedText of field "apps" of me is not empty then
+            put empty into field "log" of me
+            hxtDeployLog word 1 to -1 of field "server" of me, word 1 of the hilitedText of field "apps" of me
+         end if
+         break
+      case "Remove"
+         removeFromWindow
+         break
       case "Find again"
          showLibraries
          break
@@ -248,6 +276,45 @@ on mouseUp
          break
    end switch
 end mouseUp
+
+private command appsFromWindow
+   local tApps, tLine, tShown
+   put empty into field "log" of me
+   hxtDeployApps word 1 to -1 of field "server" of me
+   put the result into tApps
+   if tApps begins with "error:" then
+      put empty into field "apps" of me
+      put word 2 to -1 of tApps into field "status" of me
+      exit appsFromWindow
+   end if
+   set the itemDelimiter to tab
+   repeat for each line tLine in tApps
+      put item 1 of tLine & "   " & item 2 of tLine & "   (" & item 3 of tLine & ")" & return after tShown
+   end repeat
+   delete the last char of tShown
+   put tShown into field "apps" of me
+   if tShown is empty then
+      put "Nothing is deployed on this server." into field "status" of me
+   else
+      put the number of lines in tShown && "on the server." into field "status" of me
+   end if
+end appsFromWindow
+
+private command removeFromWindow
+   local tName
+   put word 1 of the hilitedText of field "apps" of me into tName
+   if tName is empty then exit removeFromWindow
+   answer "Remove" && tName && "from" && field "server" of me & "?" & return & return & "Its web address will stop working. The stack on this computer is not touched." with "Cancel" or "Remove"
+   if it is not "Remove" then exit removeFromWindow
+   put empty into field "log" of me
+   hxtDeployRemove word 1 to -1 of field "server" of me, tName
+   if the result is empty then
+      appsFromWindow
+      put "Removed" && tName & "." into field "status" of me
+   else
+      put the result into field "status" of me
+   end if
+end removeFromWindow
 
 private function windowSettings
    local tSettings
@@ -365,6 +432,61 @@ function hxtDeployLibraries pStackFile
    return tFound
 end hxtDeployLibraries
 
+-- The stack's own widgets: extensions installed in your Extensions folder
+-- (not the ones that come with the IDE, which the server already has) whose
+-- name appears in the stack file. Returns their folders, one per line; with
+-- several versions installed, the last one listed.
+function hxtDeployExtensions pStackFile
+   local tData, tFolder, tEntry, tKind, tBest, tFound
+   if pStackFile is empty or there is not a file pStackFile then return empty
+   put url ("binfile:" & pStackFile) into tData
+   put userExtensionsFolder() into tFolder
+   if there is not a folder tFolder then return empty
+   repeat for each line tEntry in foldersIn(tFolder)
+      if there is not a file (tFolder & "/" & tEntry & "/module.lcm") then next repeat
+      put extensionName(tFolder & "/" & tEntry) into tKind
+      if tKind is empty then next repeat
+      if tData contains tKind then put tFolder & "/" & tEntry into tBest[tKind]
+   end repeat
+   repeat for each key tKind in tBest
+      put tBest[tKind] & return after tFound
+   end repeat
+   delete the last char of tFound
+   return tFound
+end hxtDeployExtensions
+
+-- An extension's identifier, from the <name> line of its manifest.
+private function extensionName pFolder
+   local tLine
+   repeat for each line tLine in url ("file:" & pFolder & "/manifest.xml")
+      if tLine contains "<name>" then
+         replace "<name>" with empty in tLine
+         replace "</name>" with empty in tLine
+         return word 1 of tLine
+      end if
+   end repeat
+   return empty
+end extensionName
+
+private function userExtensionsFolder
+   local tFolder
+   try
+      put revEnvironmentUserExtensionsPath() into tFolder
+   end try
+   if tFolder is empty then put specialFolderPath("documents") & "/HyperXTalk/Extensions" into tFolder
+   return tFolder
+end userExtensionsFolder
+
+private function foldersIn pFolder
+   local tWas, tList
+   put the defaultFolder into tWas
+   set the defaultFolder to pFolder
+   put the folders into tList
+   set the defaultFolder to tWas
+   sort lines of tList
+   return tList
+end foldersIn
+
 -- Every script in a stack file and its substacks, as one text.
 private function allScripts pStackFile
    local tText, tMain, tStack, tCard, tControl
@@ -407,6 +529,9 @@ command hxtDeploy pSettings
    put settingsProblem(pSettings) into tProblem
    if tProblem is not empty then return tProblem
    put appName(pSettings["stack"]) into tName
+   if pSettings["server"] is "local" and the platform is "Win32" then
+      return "Deploying to this computer is for Mac and Linux. On Windows, deploy to a server."
+   end if
 
    logLine "Preparing" && tName & "..."
    put stageFolder(pSettings, tName) into tStage
@@ -455,6 +580,52 @@ command hxtDeployCheck pServer
    if tOutput contains "not found" or tOutput contains "is not a docker command" then return "no docker"
    return explainFailure(tOutput)
 end hxtDeployCheck
+
+-- What is deployed on a server. The result: one line per app, "name",
+-- "address" and "state" separated by tabs; or "error:" and why.
+command hxtDeployApps pServer
+   local tOutput, tLine, tApps
+   if serverProblem(pServer) is not empty then return "error:" && serverProblem(pServer)
+   put runJob(serverScript(pServer, "list")) into tOutput
+   if not (tOutput contains "HXTWEB-OK") then return "error:" && explainFailure(tOutput)
+   set the itemDelimiter to "|"
+   repeat for each line tLine in tOutput
+      if tLine begins with "APP " then
+         put char 5 to -1 of item 1 of tLine & tab & item 2 of tLine & tab & item 3 of tLine & return after tApps
+      end if
+   end repeat
+   delete the last char of tApps
+   if tApps is empty and tOutput contains "Serving" then
+      return "error: The server has an older hxtWeb that cannot list its apps. Deploy any app once to update it."
+   end if
+   return tApps
+end hxtDeployApps
+
+-- Shows the last lines an app wrote, in the log.
+command hxtDeployLog pServer, pName
+   if serverProblem(pServer) is not empty then return serverProblem(pServer)
+   if not matchText(pName, "^[a-z0-9-]+$") then return "Choose an app first."
+   get runJob(serverScript(pServer, "log" && pName))
+   return empty
+end hxtDeployLog
+
+-- Deletes an app from a server and stops serving it.
+command hxtDeployRemove pServer, pName
+   local tOutput
+   if serverProblem(pServer) is not empty then return serverProblem(pServer)
+   if not matchText(pName, "^[a-z0-9-]+$") then return "Choose an app first."
+   put runJob(serverScript(pServer, "remove" && pName)) into tOutput
+   if tOutput contains "HXTWEB-OK" then return empty
+   return explainFailure(tOutput)
+end hxtDeployRemove
+
+-- The shell command that runs the server's own script with some arguments.
+private function serverScript pServer, pArguments
+   if pServer is "local" then
+      return "sh " & quote & "${HXTWEB_HOME:-$HOME/hxtweb}/hxtweb-up.sh" & quote && pArguments
+   end if
+   return kSSH && pServer && quote & "sh hxtweb/hxtweb-up.sh" && pArguments & quote
+end serverScript
 
 command hxtDeployInstallDocker pServer
    local tOutput
@@ -530,7 +701,12 @@ private function stageFolder pSettings, pName
    if pSettings["libs"] is not empty then
       create folder (tApp & "/libs")
       repeat for each line tFile in pSettings["libs"]
-         if there is a file tFile then
+         if there is a folder tFile and there is a file (tFile & "/module.lcm") then
+            -- a widget: its whole folder, under the name the stack knows it by
+            if there is not a folder (tApp & "/extensions") then create folder (tApp & "/extensions")
+            copyFolder tFile, tApp & "/extensions/" & extensionName(tFile)
+            logLine "  with widget" && extensionName(tFile)
+         else if there is a file tFile then
             copyFile tFile, tApp & "/libs"
             logLine "  with library" && tFile
          end if
@@ -540,7 +716,8 @@ private function stageFolder pSettings, pName
    if pSettings["resize"] is not empty then put "resize = " & pSettings["resize"] & return after tConf
    if pSettings["max"] is a number then put "max_sessions = " & pSettings["max"] & return after tConf
    if pSettings["maxmb"] is a number then put "max_request_mb = " & pSettings["maxmb"] & return after tConf
-   put tConf into url ("file:" & tApp & "/app.conf")
+   -- "binfile": the server wants plain line endings, whatever this computer uses
+   put tConf into url ("binfile:" & tApp & "/app.conf")
    return tStage
 end stageFolder
 
@@ -551,8 +728,29 @@ end copyFile
 
 private command deleteFolder pFolder
    -- only ever a folder this stack made in the temporary area
-   if pFolder ends with "-hxtweb" then get shell("rm -rf " & quote & pFolder & quote)
+   if not (pFolder ends with "-hxtweb") then exit deleteFolder
+   if the platform is "Win32" then
+      set the hideConsoleWindows to true
+      get shell("rmdir /s /q " & quote & windowsPath(pFolder) & quote)
+   else
+      get shell("rm -rf " & quote & pFolder & quote)
+   end if
 end deleteFolder
+
+-- Copies a folder and everything in it; pTo is the copy's own path.
+private command copyFolder pFrom, pTo
+   if the platform is "Win32" then
+      set the hideConsoleWindows to true
+      get shell("xcopy /e /i /q /y " & quote & windowsPath(pFrom) & quote && quote & windowsPath(pTo) & quote)
+   else
+      get shell("cp -R " & quote & pFrom & quote && quote & pTo & quote)
+   end if
+end copyFolder
+
+private function windowsPath pPath
+   replace slash with backslash in pPath
+   return pPath
+end windowsPath
 
 private function repoFolder
    set the itemDelimiter to slash
@@ -562,14 +760,28 @@ end repoFolder
 -- Runs shell commands without freezing the IDE, reporting their output as
 -- it arrives. Returns all of it, ending in HXTWEB-OK if nothing failed.
 private function runJob pCommands
-   local tScript, tFile, tProcess, tAll, tEnd
-   put the tempName & ".sh" into tFile
-   put "exec 2>&1" & return & \
-         "export PATH=" & quote & "$PATH:/usr/local/bin:/opt/homebrew/bin" & quote & return & \
-         "export COPYFILE_DISABLE=1" & return & \
-         "set -e" & return & pCommands & return & "echo HXTWEB-OK" & return into tScript
-   put tScript into url ("file:" & tFile)
-   put "/bin/sh" && tFile into tProcess
+   local tScript, tFile, tProcess, tAll, tEnd, tLine
+   if the platform is "Win32" then
+      -- Windows 10 and later come with ssh and tar; the same commands run
+      -- from a batch file, each one stopping the job if it fails
+      put the tempName & ".cmd" into tFile
+      put "@echo off" & return into tScript
+      repeat for each line tLine in pCommands
+         if tLine is not empty then put tLine && "|| exit /b 1" & return after tScript
+      end repeat
+      put "echo HXTWEB-OK" & return after tScript
+      put tScript into url ("file:" & tFile)
+      set the hideConsoleWindows to true
+      put "cmd.exe /c" && quote & windowsPath(tFile) & quote && "2>&1" into tProcess
+   else
+      put the tempName & ".sh" into tFile
+      put "exec 2>&1" & return & \
+            "export PATH=" & quote & "$PATH:/usr/local/bin:/opt/homebrew/bin" & quote & return & \
+            "export COPYFILE_DISABLE=1" & return & \
+            "set -e" & return & pCommands & return & "echo HXTWEB-OK" & return into tScript
+      put tScript into url ("file:" & tFile)
+      put "/bin/sh" && tFile into tProcess
+   end if
    put true into sBusy
    open process tProcess for text read
    if the result is not empty then
@@ -599,7 +811,16 @@ private function explainFailure pOutput
       return "Another app on the server already has that web address. The log below names both; remove one or change its address."
    end if
    if pOutput contains "Permission denied (publickey" then
+      if the platform is "Win32" then
+         return "The server refused the login. If your SSH key has a passphrase, start the OpenSSH Authentication Agent service, then unlock the key once in a terminal with: ssh-add %USERPROFILE%\.ssh\yourkey"
+      end if
       return "The server refused the login. If your SSH key has a passphrase, unlock it once in a terminal with: ssh-add --apple-use-keychain ~/.ssh/yourkey"
+   end if
+   if pOutput contains "There is no app called" then
+      return "The server no longer has that app. Refresh the list."
+   end if
+   if pOutput contains "is not recognized as an internal or external command" then
+      return "This computer has no ssh or tar. They come with Windows 10 and later: turn on OpenSSH Client under Settings, Optional features."
    end if
    if pOutput contains "Could not resolve hostname" or pOutput contains "timed out" or pOutput contains "Connection refused" then
       return "Could not reach the server. Check its address, and that it is running."

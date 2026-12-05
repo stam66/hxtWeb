@@ -13,7 +13,12 @@ Libraries are loaded without being asked for:
  - everything in libs/ (a script library is also put in use);
  - the data grid library, if the stack has a data grid;
  - the geometry manager, if the stack was laid out with it;
- - the modules of the widgets the stack uses.
+ - the modules of the widgets the stack uses;
+ - the database library (SQLite, MySQL, PostgreSQL), revxml and revzip.
+
+The site folder cannot be written to. A stack that saves anything (an
+SQLite database, say) should keep it in specialFolderPath("documents") or
+specialFolderPath("home"): those are kept when the app is deployed again.
 
 app.conf holds "name = value" lines:
    domain        the web address (read by the deploy scripts, not here)
@@ -26,7 +31,7 @@ app.conf holds "name = value" lines:
 */
 
 on startup
-   local tSite, tFolder, tConf, tStackFile, tStack, tFile, tGrid, tGeometry, tIDE, tError, tExtensions
+   local tSite, tFolder, tConf, tStackFile, tStack, tFile, tGrid, tGeometry, tIDE, tError, tExtensions, tExternals
    try
       set the itemDelimiter to slash
       put item 1 to -2 of the effective filename of me into tFolder
@@ -37,6 +42,11 @@ on startup
 
       start using stack (tFolder & "/hxtweb.hyperxtalkscript")
       put readSettings(tSite & "/app.conf") into tConf
+
+      -- databases, XML and zip, as the IDE has them
+      put $HXTWEB_EXTERNALS into tExternals
+      if tExternals is empty then put "/opt/hxt/externals" into tExternals
+      hxtWebLoadExternals tExternals
 
       -- the app's own libraries
       if there is a folder (tSite & "/libs") then

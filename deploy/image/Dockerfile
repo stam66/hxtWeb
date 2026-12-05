@@ -22,6 +22,7 @@ RUN cd /tmp \
  && cp squashfs-root/usr/bin/Runtime/Linux/x86-64/Standalone /opt/hxt/engine \
  && cp -a squashfs-root/usr/lib /opt/hxt/lib \
  && cp -a squashfs-root/usr/bin/Extensions /opt/hxt/extensions \
+ && cp -a squashfs-root/usr/bin/Runtime/Linux/x86-64/Externals /opt/hxt/externals \
  && cp -a squashfs-root/usr/bin/Toolset/palettes/revdatagridlibrary /opt/hxt/ide/ \
  && cp squashfs-root/usr/bin/Toolset/palettes/revdatagridlibrary.rev \
        squashfs-root/usr/bin/Toolset/libraries/revcommonlibrary.livecodescript \
@@ -44,7 +45,8 @@ COPY --from=engine /opt/hxt /opt/hxt
 COPY hxtweb.hyperxtalkscript hxtweb.js serve.hyperxtalkscript /opt/hxtweb/
 ENV LD_LIBRARY_PATH=/opt/hxt/lib
 # Nothing here needs to be root.
-RUN useradd --system --create-home hxtweb
+RUN useradd --system --create-home hxtweb \
+ && mkdir /home/hxtweb/Documents && chown hxtweb /home/hxtweb/Documents
 USER hxtweb
 EXPOSE 8765
 CMD ["/opt/hxt/engine", "-ui", "/opt/hxtweb/serve.hyperxtalkscript"]

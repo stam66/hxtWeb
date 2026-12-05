@@ -5,13 +5,53 @@
 #   image/         the server image's ingredients
 #   apps/NAME/     one folder per app: its stack, app.conf and libs/
 #
+# An app's folder is read-only to it. What it saves (in its home or
+# documents folder) lives in a Docker volume, hxtweb_data-NAME, which
+# survives deploying again and removing the app.
+#
 # Every app gets its own container; one Caddy container in front gives each
 # its web address and HTTPS certificate. Safe to run again at any time.
 #
 #   hxtweb-up.sh [app-to-restart]
+#   hxtweb-up.sh list            what is deployed: "APP name|address|state"
+#   hxtweb-up.sh log NAME        the last lines an app has written
+#   hxtweb-up.sh remove NAME     delete an app and stop serving it
 set -eu
 
 cd "$(dirname "$0")"
+
+app_domain() {
+    sed -n 's/^ *domain *= *//p' "apps/$1/app.conf" 2> /dev/null | head -1 | tr -d ' \r'
+}
+
+case "${1:-}" in
+    list)
+        for dir in apps/*/; do
+            [ -d "$dir" ] || continue
+            name=$(basename "$dir")
+            state=$(docker ps --filter "name=hxtweb-app-$name-1" --format '{{.Status}}' 2> /dev/null | head -1)
+            echo "APP $name|$(app_domain "$name")|${state:-not running}"
+        done
+        exit 0
+        ;;
+    log)
+        docker logs --tail 80 "hxtweb-app-${2:-}-1" 2>&1 || true
+        exit 0
+        ;;
+    remove)
+        # only ever a plain app name: nothing that could point outside apps/
+        case "${2:-}" in
+            "" | *[!a-z0-9-]*) echo "Not an app name: ${2:-}" >&2; exit 1 ;;
+        esac
+        if [ ! -d "apps/$2" ]; then
+            echo "There is no app called $2 here." >&2
+            exit 1
+        fi
+        rm -rf "apps/$2"
+        echo "Removed $2. Anything it had saved is kept in the Docker volume hxtweb_data-$2."
+        set --
+        ;;
+esac
 
 if ! docker compose version > /dev/null 2>&1; then
     echo "Docker is not installed on this machine. Install it once with:" >&2
@@ -57,6 +97,7 @@ services:
 EOF
 
 count=0
+volumes=""
 for dir in apps/*/; do
     [ -d "$dir" ] || continue
     name=$(basename "$dir")
@@ -87,7 +128,10 @@ EOF
     restart: unless-stopped
     volumes:
       - ./apps/$name:/site:ro
+      - data-$name:/home/hxtweb
 EOF
+    volumes="$volumes  data-$name:
+"
     count=$((count + 1))
     echo "  $name -> $address"
 done
@@ -96,11 +140,14 @@ cat >> docker-compose.yml <<EOF
 volumes:
   caddy_data:
   caddy_config:
+$volumes
 EOF
 
 if [ "$count" -eq 0 ]; then
-    echo "No apps to serve." >&2
-    exit 1
+    # the last app has gone: stop everything, front end included
+    docker compose -p hxtweb down > /dev/null 2>&1 || true
+    echo "No apps to serve; everything is stopped."
+    exit 0
 fi
 
 # An app reads its stack when it starts, so one that is already running has

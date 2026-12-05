@@ -70,6 +70,9 @@ server to put it on (`root@203.0.113.5`), and press Deploy. The window:
 - lists the libraries the stack uses among those you have loaded, found by
   looking for their handler names in the stack's scripts; adjust the list
   or add files if it guessed wrong;
+- lists the widgets of your own that the stack uses (those installed in
+  your Extensions folder; the ones that come with the IDE are already on
+  the server) and sends them with it;
 - saves the stack, builds the app folder described below, copies it to the
   server over SSH and starts the app, showing progress as it goes;
 - remembers what you typed for each stack.
@@ -77,7 +80,15 @@ server to put it on (`root@203.0.113.5`), and press Deploy. The window:
 "Check server" tests the login and offers to install Docker if it is
 missing. Logging in uses your SSH key; a key with a passphrase has to be
 unlocked once in a terminal first (`ssh-add --apple-use-keychain
-~/.ssh/yourkey` on a Mac). macOS and Linux only for now.
+~/.ssh/yourkey` on a Mac).
+
+"On the server" lists what is deployed there, with each app's address and
+whether it is running. Refresh reads the list, Show log shows the last
+lines the chosen app wrote (script errors land there), and Remove deletes
+the app from the server after asking.
+
+On Windows the window uses the `ssh` and `tar` that come with Windows 10
+and later. That path is written but has not been run on Windows yet.
 
 ### From a terminal
 
@@ -90,7 +101,10 @@ One command puts an app on a Linux server and starts it, with HTTPS:
 - the stack file;
 - `app.conf`, with at least `domain = myapp.example.com`;
 - `libs/`, only if the stack needs libraries from your own collection (a
-  script library is put in use automatically).
+  script library is put in use automatically);
+- `extensions/`, only if the stack uses widgets of your own: one folder per
+  widget, named by its identifier (`com.example.widget.thing`), holding its
+  `module.lcm` and `manifest.xml`.
 
 The data grid library and the geometry manager are supplied automatically
 when the stack uses them. Other `app.conf` settings, all optional: `stack`
@@ -119,6 +133,26 @@ such as `myapp.localhost` and `HXTWEB_HTTP_PORT=8088` if port 80 is taken,
 then open http://myapp.localhost:8088/. `docker compose -p hxtweb down`
 stops everything.
 
+On the server, `sh hxtweb/hxtweb-up.sh list` shows what is deployed,
+`sh hxtweb/hxtweb-up.sh log NAME` an app's last lines of output, and
+`sh hxtweb/hxtweb-up.sh remove NAME` deletes an app and stops serving it.
+
+**Databases and saved files.** The database library (SQLite, MySQL,
+PostgreSQL), revxml and revzip are loaded for every app. An app's own
+folder is read-only on the server, so a stack that saves anything, an
+SQLite file for instance, should keep it in `specialFolderPath("documents")`
+or `specialFolderPath("home")`. Those live in a storage volume of the app's
+own (`hxtweb_data-NAME`), which survives deploying again and even removing
+the app. A database file kept beside the stack cannot be written to.
+
+Each visitor's copy of the stack opens its own database connection, and
+gets no closing messages when the visitor leaves, so hxtWeb closes the
+connections a session opened when it ends. A connection whose number is
+also held in a global variable is left open, since globals are shared by
+every visitor. That sharing is worth knowing about in general: on the web,
+one visitor's global is every visitor's global. Keep per-visitor state in
+script locals or custom properties.
+
 `deploy.sh` has been used against a real server (a 1 GB Ubuntu 24.04
 droplet, with an `sslip.io` address for the certificate).
 
@@ -143,6 +177,8 @@ droplet, with an `sslip.io` address for the certificate).
 | Icon widget (SVG path) | the same path, drawn as SVG in its colour | `mouseDown`, `mouseUp` |
 | Segmented control widget | a row of buttons, the chosen ones highlighted | `hiliteChanged` |
 | Switch widget | a switch | `hiliteChanged` |
+| Header bar widget | title and action icons | `mouseUp`, with `the mouseAction of me` giving the action |
+| Navigation bar widget | a row of icons and labels | `hiliteChanged` |
 | Any other widget | a picture of it, refreshed when its properties change | `mouseDown`, `mouseUp` |
 
 Only colours the stack's author set are sent. Colours that come from the
@@ -163,6 +199,11 @@ A widget shown as a picture is display only: a click reaches its script as
 `mouseUp`, but not the widget's own handling of where it was clicked. A
 picture does not move by itself either (a clock shows the time it was
 drawn). Widgets that draw with the graphics card cannot be shown.
+
+A header bar's script asks `the mouseAction of me` which action was
+clicked. Nothing is really clicked on the server, so scripts are read as
+`the hxtMouseAction of me`, which hxtWeb sets from the browser's click.
+Like the dialog translation, this happens in memory only.
 
 `go to card` works: the page is rebuilt with the new card.
 
@@ -215,6 +256,12 @@ internet, with two real apps:
   second) in about 300 ms; at 100 it fell behind, with waits of 6 seconds.
   A heavier app, about 110 ms an event, was comfortable at 20 visitors and
   overloaded at 50.
+
+These figures predate a change that halved the work done per event (the
+card is now compared once, after the handler, where it used to be compared
+before as well). On a Mac that took one app from 65 to about 150 events a
+second and the heavier one from 13 to about 45; the droplet has not been
+measured again.
 
 So a server this size suits tens of people using an app at once, and
 hundreds merely connected. Apps do not slow each other's event handling
@@ -328,7 +375,8 @@ With the library loaded, the function `isWebApp()` gives the same answer.
 - A proper colour picker. `answer color` currently shows the browser's own
   colour control inside a dialog, which needs a second click to open and
   looks different in every browser.
-- More widgets as real web controls (header and navigation bars, the
-  browser widget, the tree view); today they are pictures.
-- Sending a stack's own widgets from the IDE deploy window (for now, put
-  them in the app folder's `extensions/` by hand).
+- More widgets as real web controls (the browser widget, the tree view);
+  today they are pictures.
+- Running the deploy window on Windows, and confirming it.
+- A ready-made server image, so a server downloads it and need not build
+  it (a few minutes saved on the first deploy).

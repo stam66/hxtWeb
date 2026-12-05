@@ -41,6 +41,18 @@
     '#hxt-stage .hxt-seg button:first-child{border-left:0}' +
     '#hxt-stage .hxt-seg button svg{height:60%;max-width:80%}' +
     '#hxt-stage .hxt-seg .hxt-on{background:#2f6fdf;color:#fff}' +
+    '#hxt-stage .hxt-bar{display:flex;align-items:center;border:0 solid #c8c8c8;border-bottom-width:1px;overflow:hidden}' +
+    '#hxt-stage .hxt-bar>div{display:flex;align-items:center;flex:1;min-width:0}' +
+    '#hxt-stage .hxt-bar>div:last-child{justify-content:flex-end}' +
+    '#hxt-stage .hxt-bar .hxt-title{flex:2;justify-content:center;font-size:15px;font-weight:600;white-space:nowrap}' +
+    '#hxt-stage .hxt-bar.hxt-android .hxt-title{justify-content:flex-start;font-weight:500}' +
+    '#hxt-stage .hxt-bar button{border:0;background:none;font:inherit;font-size:14px;color:#0a60ff;cursor:pointer;' +
+      'display:flex;align-items:center;gap:5px;padding:0 12px;height:100%}' +
+    '#hxt-stage .hxt-bar button svg{height:20px;width:20px;overflow:visible}' +
+    '#hxt-stage .hxt-nav{border-bottom-width:0;border-top-width:1px}' +
+    '#hxt-stage .hxt-nav button{flex:1;flex-direction:column;justify-content:center;gap:2px;font-size:10px;color:#8a8a8e;padding:0 4px}' +
+    '#hxt-stage .hxt-nav button svg{height:22px;width:22px}' +
+    '#hxt-stage .hxt-nav .hxt-on{color:#0a60ff}' +
     '#hxt-stage .hxt-switch{display:block}' +
     '#hxt-stage .hxt-switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}' +
     '#hxt-stage .hxt-switch span{position:absolute;inset:0;border-radius:999px;background:#c9c9c9;transition:background .15s}' +
@@ -191,6 +203,16 @@
       el = document.createElement('div');
       el.className = 'hxt-seg';
       entry.own = true;
+    } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.headerbar') {
+      el = document.createElement('div');
+      el.className = 'hxt-bar';
+      entry.own = true;
+      entry.bar = 'header';
+    } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.navbar') {
+      el = document.createElement('div');
+      el.className = 'hxt-bar hxt-nav';
+      entry.own = true;
+      entry.bar = 'nav';
     } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.switchbutton') {
       el = document.createElement('label');
       el.className = 'hxt-switch';
@@ -460,6 +482,83 @@
     entry.fit = [];
   }
 
+  // One item of a header or navigation bar: its icon, its label, or both.
+  function barItem(entry, index, withIcon, withLabel, iconPaths) {
+    var names = (entry.names || '').split(',');
+    var labels = (entry.labels || '').split(',');
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.title = labels[index] || names[index] || '';
+    if (withIcon && iconPaths[index]) {
+      var art = document.createElementNS(SVG, 'svg');
+      var shape = document.createElementNS(SVG, 'path');
+      shape.setAttribute('d', iconPaths[index]);
+      shape.setAttribute('fill', 'currentColor');
+      art.appendChild(shape);
+      button.appendChild(art);
+      entry.fit.push([art, shape]);
+    }
+    if (withLabel || !button.firstChild) {
+      var text = document.createElement('span');
+      text.textContent = labels[index] || names[index] || '';
+      button.appendChild(text);
+    }
+    return button;
+  }
+
+  // A header bar (a title with actions either side) or a navigation bar (a
+  // row of places to go, one of them current).
+  function bar(entry) {
+    var el = entry.el;
+    el.textContent = '';
+    entry.fit = [];
+    var names = (entry.names || '').split(',').filter(Boolean);
+    var icons = (entry.icons || '').split('\n');
+    el.style.background = entry.opaque === 'false' ? '' : (colour(entry.bg) || '#f7f7f7');
+    el.style.color = colour(entry.color) || '';
+    el.style.borderWidth = entry.border === 'true' ? '1px' : '0';
+    if (entry.bar === 'nav') {
+      var chosenIcons = (entry.hiliteicons || '').split('\n');
+      var style = entry.itemstyle || 'both';
+      names.forEach(function (name, index) {
+        var on = String(index + 1) === String(entry.hilited);
+        var button = barItem(entry, index, style !== 'text', style !== 'icons', on && chosenIcons[index] ? chosenIcons : icons);
+        if (on) button.className = 'hxt-on';
+        button.addEventListener('click', function () {
+          entry.hilited = String(index + 1);
+          bar(entry);
+          dirty['w_' + entry.id] = index + 1;
+          send(entry.id, 'hiliteChanged');
+        });
+        el.appendChild(button);
+      });
+    } else {
+      var left = document.createElement('div');
+      var title = document.createElement('div');
+      var right = document.createElement('div');
+      title.className = 'hxt-title';
+      if (entry.showlabel !== 'false') title.textContent = entry.label || '';
+      if (entry.theme === 'Android') el.classList.add('hxt-android'); else el.classList.remove('hxt-android');
+      names.forEach(function (name, index) {
+        var asIcon = entry.itemstyle !== 'text';
+        var button = barItem(entry, index, asIcon, !asIcon, icons);
+        button.addEventListener('click', function () {
+          dirty['w_' + entry.id] = name;
+          send(entry.id, 'mouseUp');
+        });
+        (index === 0 && entry.firstleft !== 'false' ? left : right).appendChild(button);
+      });
+      el.appendChild(left);
+      el.appendChild(title);
+      el.appendChild(right);
+    }
+    entry.fit.forEach(function (pair) {
+      var box = pair[1].getBBox();
+      if (box.width > 0) pair[0].setAttribute('viewBox', box.x + ' ' + box.y + ' ' + box.width + ' ' + box.height);
+    });
+    entry.fit = [];
+  }
+
   function draw(entry) {
     var el = entry.el;
     el.textContent = '';
@@ -489,6 +588,12 @@
           if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }
         });
         if (entry.redraw) { entry.redraw = false; icon(entry); }
+      } else if (entry.bar) {
+        ['names', 'labels', 'icons', 'hiliteicons', 'itemstyle', 'hilited', 'label', 'showlabel', 'firstleft',
+          'theme', 'opaque', 'border', 'color', 'bg'].forEach(function (key) {
+          if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }
+        });
+        if (entry.redraw) { entry.redraw = false; bar(entry); }
       } else if (entry.own) {
         ['labels', 'icons', 'itemstyle', 'hilited', 'multiple', 'toggle', 'radius'].forEach(function (key) {
           if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }

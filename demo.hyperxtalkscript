@@ -12,6 +12,8 @@ Environment:
                   in use as well) and compiled extension modules (module.lcm)
    HXTWEB_EXTENSIONS  folders of extension modules (widgets), separated by
                   colons; the ones the stack uses are loaded
+   HXTWEB_EXTERNALS  a folder holding the engine's externals (revdb with its
+                  database drivers, revxml, revzip), for a stack that uses them
    HXTWEB_DEMO    "controls" serves a second built-in stack: list field,
                   styled text, link, shapes, scrollbar and web dialogs
    HXTWEB_BENCH   clone the stack this many times, print the cost, and quit
@@ -51,13 +53,16 @@ on startup
       end repeat
       set the itemDelimiter to slash
       
+      if $HXTWEB_EXTERNALS is not empty then hxtWebLoadExternals $HXTWEB_EXTERNALS
+      
       -- Widget modules have to be loaded before the stack that uses them.
       put replaceText($HXTWEB_EXTENSIONS, ":", return) into tExtensions
       if tExtensions is not empty and $HXTWEB_STACK is not empty then
          hxtWebLoadExtensions tExtensions, hxtWebExtensionsIn($HXTWEB_STACK, tExtensions)
       else if tExtensions is not empty then
          hxtWebLoadExtensions tExtensions, "com.livecode.widget.svgpath" & return & "com.livecode.widget.segmented" & return & \
-               "com.livecode.widget.switchbutton" & return & "com.livecode.widget.clock"
+               "com.livecode.widget.switchbutton" & return & "com.livecode.widget.clock" & return & \
+               "com.livecode.widget.headerbar" & return & "com.livecode.widget.navbar"
       end if
       
       if $HXTWEB_STACK is not empty then
@@ -360,5 +365,22 @@ private command addWidgets
    -- a widget with no web equivalent, shown as a picture
    create widget "clock" as "com.livecode.widget.clock"
    set the rect of widget "clock" to 420,315,480,375
+   
+   -- A header bar and a navigation bar. The header bar's script reads the
+   -- mouseAction as a desktop script would; hxtWeb translates that.
+   if "com.livecode.widget.headerbar" is among the lines of the loadedExtensions then
+      set the height of stack "hxtWebControls" to 520
+      create widget "header" as "com.livecode.widget.headerbar"
+      set the rect of widget "header" to 20,400,500,444
+      set the label of widget "header" to "Header"
+      set the script of widget "header" to "on mouseUp" & return & \
+            "   put " & q("Header action: ") & " & the mouseAction of me into field " & q("status") & return & \
+            "end mouseUp"
+      create widget "places" as "com.livecode.widget.navbar"
+      set the rect of widget "places" to 20,455,500,505
+      set the script of widget "places" to "on hiliteChanged" & return & \
+            "   put " & q("Now at: ") & " & the hilitedItemName of me into field " & q("status") & return & \
+            "end hiliteChanged"
+   end if
    unlock messages
 end addWidgets

@@ -43,6 +43,8 @@ local sMaxSessions   -- overrides kMaxSessions when set
 local sMaxBody       -- overrides kMaxBodyBytes when set
 local sExtensions    -- [kind]["folder"], ["props"]: extension modules loaded here
 local sIdleSeconds   -- overrides kIdleSeconds when set
+local sDatabases     -- true once the database library is loaded here
+local sConnections   -- [database connection id] = the session that opened it
 
 ------------------------------------------------------------------------
 -- Public
@@ -354,8 +356,9 @@ end newSession
 -- session ends: closeStack handlers written for the desktop often quit,
 -- which would stop the server.
 private command openSession pID
-   local tCard, tMessage, tError
+   local tCard, tMessage, tError, tConnections
    put true into sSessions[pID]["busy"]
+   put openConnections() into tConnections
    try
       lock messages
       go invisible stack sSessions[pID]["stack"]
@@ -374,9 +377,77 @@ private command openSession pID
       end try
       if sSessions[pID] is not an array then exit openSession
    end repeat
+   claimConnections pID, tConnections
    drawGrids sSessions[pID]["stack"]
    put false into sSessions[pID]["busy"]
 end openSession
+
+-- Database connections. On the desktop a stack opens one and it lasts until
+-- the app quits. Here every visitor's copy of the stack opens its own, and
+-- nothing would ever close it: a session gets no closing messages. So the
+-- connections a session's handlers open are noted as its own, and closed
+-- when it ends. One whose number is also held in a global variable is left
+-- alone: globals are shared by every session, so it is everybody's.
+private function openConnections
+   local tList
+   if sDatabases is not true then return empty
+   try
+      put revOpenDatabases() into tList
+   end try
+   return tList
+end openConnections
+
+private command claimConnections pID, pBefore
+   local tConnection
+   if sDatabases is not true then exit claimConnections
+   repeat for each item tConnection in openConnections()
+      if tConnection is among the items of pBefore then next repeat
+      if sConnections[tConnection] is not empty then next repeat
+      put pID into sConnections[tConnection]
+   end repeat
+end claimConnections
+
+private command closeConnections pID
+   local tConnection, tOpen, tMine, tShared
+   if sDatabases is not true then exit closeConnections
+   put openConnections() into tOpen
+   repeat for each key tConnection in sConnections
+      if sConnections[tConnection] is not pID then next repeat
+      put tConnection & comma after tMine
+   end repeat
+   if tMine is empty then exit closeConnections
+   put sharedNumbers() into tShared
+   repeat for each item tConnection in tMine
+      delete variable sConnections[tConnection]
+      if tConnection is not among the items of tOpen then next repeat
+      if tConnection is among the lines of tShared then next repeat
+      try
+         revCloseDatabase tConnection
+      end try
+   end repeat
+end closeConnections
+
+-- Every whole number held in a global variable, or one level into a global
+-- array: the connection numbers that sessions may be sharing.
+private function sharedNumbers
+   local tName, tValue, tKey, tFound
+   repeat for each item tName in the globalNames
+      if char 1 of tName is "$" then next repeat
+      try
+         do "global" && tName & return & "put" && tName && "into tValue"
+      catch tKey
+         next repeat
+      end try
+      if tValue is an array then
+         repeat for each key tKey in tValue
+            if tValue[tKey] is an integer then put tValue[tKey] & return after tFound
+         end repeat
+      else if tValue is an integer then
+         put tValue & return after tFound
+      end if
+   end repeat
+   return tFound
+end sharedNumbers
 
 -- On the desktop a data grid draws its rows as its card opens. Headless it
 -- is never told to, so a grid whose rows were not saved with the stack
@@ -410,6 +481,7 @@ private command endSession pID
       delete variable sStreams[tSocket]
       close socket tSocket
    end if
+   closeConnections pID
    delete variable sSessions[pID]
    delete variable sStackSessions[tStack]
    if there is a stack tStack then
@@ -645,7 +717,7 @@ end backgroundCheck
 -- Browser events
 
 private command handleEvent pSocket, pParams
-   local tID, tStack, tKey, tControl, tError, tRef, tArgument, tKind, tGridBefore, tCardBefore
+   local tID, tStack, tKey, tControl, tError, tRef, tArgument, tKind, tGridBefore, tCardBefore, tConnections
    put pParams["s"] into tID
    if sSessions[tID] is not an array then
       sendResponse pSocket, "410 Gone", "text/plain", "no such session"
@@ -684,7 +756,10 @@ private command handleEvent pSocket, pParams
       exit handleEvent
    end if
    
-   flushSession tID
+   -- (The stack is compared with what the browser has once, after the
+   -- handler has run. It used to be compared before as well, which doubled
+   -- the cost of every event for nothing: anything that changed beforehand
+   -- is found by the comparison afterwards.)
 
    -- What the user typed, ticked or picked since the last event. The browser
    -- already shows these, so they are recorded as known and not sent back;
@@ -728,6 +803,18 @@ private command handleEvent pSocket, pParams
             else if sSessions[tID]["snap"]["c"][tControl]["style"] is "com.livecode.widget.switchbutton" then
                set the highlight of tRef to (pParams[tKey] is "true")
                put the highlight of tRef into sSessions[tID]["snap"]["c"][tControl]["hilite"]
+            else if sSessions[tID]["snap"]["c"][tControl]["style"] is "com.livecode.widget.navbar" then
+               if pParams[tKey] is an integer then
+                  set the hilitedItem of tRef to pParams[tKey]
+                  put the hilitedItem of tRef into sSessions[tID]["snap"]["c"][tControl]["hilited"]
+               end if
+            else if sSessions[tID]["snap"]["c"][tControl]["style"] is "com.livecode.widget.headerbar" then
+               -- Which action was pressed. On the desktop a script reads
+               -- "the mouseAction of" the header bar; that cannot be set, so
+               -- served scripts are translated to read this property instead.
+               if pParams[tKey] is among the items of sSessions[tID]["snap"]["c"][tControl]["names"] then
+                  set the hxtMouseAction of tRef to pParams[tKey]
+               end if
             end if
          end try
       else if tKey begins with "l_" and sSessions[tID]["snap"]["c"][tControl]["list"] is true then
@@ -756,6 +843,7 @@ private command handleEvent pSocket, pParams
       set the defaultStack to tStack
       -- a handler may stop for a web dialog; the session must outlive it
       put true into sSessions[tID]["busy"]
+      put openConnections() into tConnections
       try
          switch pParams["msg"]
             case "mouseUp"
@@ -786,6 +874,7 @@ private command handleEvent pSocket, pParams
          write "hxtWeb: script error in session" && tID & return & tError & return to stderr
       end try
       if sSessions[tID] is an array then
+         claimConnections tID, tConnections
          put false into sSessions[tID]["busy"]
          -- the handler went to another card: its data grids have to draw
          if the id of this card of stack tStack is not tCardBefore then drawGrids tStack
@@ -943,6 +1032,47 @@ function hxtWebExtensionsIn pStackFile, pFolders
    return tFound
 end hxtWebExtensionsIn
 
+-- Loads the engine's externals found in a folder: the database library
+-- (revdb, with its drivers in "Database Drivers" beside it), revxml and
+-- revzip. The IDE and a built standalone do this for a stack; a stack
+-- served as it is needs it done here, before it opens.
+command hxtWebLoadExternals pFolder
+   local tName, tSuffix, tPath, tList, tFile, tDatabases
+   if there is a stack "hxtWebExternals" or there is not a folder pFolder then exit hxtWebLoadExternals
+   repeat for each item tName in "revdb,revxml,revzip"
+      repeat for each item tSuffix in ".so,.bundle,.dll"
+         put pFolder & "/" & tName & tSuffix into tPath
+         if there is a file tPath or there is a folder tPath then
+            put tPath & return after tList
+            if tName is "revdb" then put true into tDatabases
+            exit repeat
+         end if
+      end repeat
+   end repeat
+   delete the last char of tList
+   if tList is empty then exit hxtWebLoadExternals
+   -- externals are bound when a stack is read from its file: write a small
+   -- one that names them, and put it in use
+   put the tempName & ".hyperxtalk" into tFile
+   lock messages
+   create invisible stack "hxtWebExternals"
+   set the externals of stack "hxtWebExternals" to tList
+   set the filename of stack "hxtWebExternals" to tFile
+   save stack "hxtWebExternals"
+   delete stack "hxtWebExternals"
+   start using stack tFile
+   unlock messages
+   delete file tFile
+   if tDatabases is true then
+      put true into sDatabases
+      if there is a folder (pFolder & "/Database Drivers") then
+         revSetDatabaseDriverPath pFolder & "/Database Drivers"
+      else
+         revSetDatabaseDriverPath pFolder
+      end if
+   end if
+end hxtWebLoadExternals
+
 command hxtWebLoadExtensions pFolders, pKinds
    local tKind
    repeat for each line tKind in pKinds
@@ -1068,6 +1198,7 @@ end sessionOfTarget
 --    answer [type] prompt [with a or b ...]   ->  webAnswer (prompt), (a) & comma & (b)
 --    ask [type] [password] prompt [with def]  ->  webAsk (prompt), (def)
 --    answer color [with colour]               ->  webAnswerColor colour
+--    the mouseAction of <header bar>          ->  the hxtMouseAction of <header bar>
 --
 -- "titled ..." and "as sheet" are dropped. File, folder, printer and the
 -- other system dialogs are left alone: they have no web form.
@@ -1096,6 +1227,11 @@ private command translateObject pRef
    catch tError
       exit translateObject
    end try
+   if tScript contains "the mouseAction of" then
+      -- see the header bar, in handleEvent
+      replace "the mouseAction of" with "the hxtMouseAction of" in tScript
+      set the script of pRef to tScript
+   end if
    if not (tScript contains "answer" or tScript contains "ask") then exit translateObject
    put numToCodepoint(92) into tSlash
    repeat for each line tLine in tScript
@@ -1436,16 +1572,37 @@ private command widgetLook pRef, @xProps, @xColors
             put the multipleHilites of pRef into xProps["multiple"]
             put the toggleHilites of pRef into xProps["toggle"]
             put the cornerRadius of pRef into xProps["radius"]
-            if xProps["itemstyle"] is "icons" then
-               -- one drawing per item, in place of its label
-               repeat for each item tName in the itemIcons of pRef
-                  put iconSVGPathFromName(tName) & return after xProps["icons"]
-               end repeat
-               delete the last char of xProps["icons"]
-            end if
+            -- one drawing per item, in place of its label
+            if xProps["itemstyle"] is "icons" then put iconPaths(the itemIcons of pRef) into xProps["icons"]
             break
          case "com.livecode.widget.switchbutton"
             put the highlight of pRef into xProps["hilite"]
+            break
+         case "com.livecode.widget.headerbar"
+            put the label of pRef into xProps["label"]
+            put the showLabel of pRef into xProps["showlabel"]
+            put the itemNames of pRef into xProps["names"]
+            put the itemLabels of pRef into xProps["labels"]
+            put the itemStyle of pRef into xProps["itemstyle"]
+            put the firstItemLeft of pRef into xProps["firstleft"]
+            put the theme of pRef into xProps["theme"]
+            put the opaque of pRef into xProps["opaque"]
+            put the showBorder of pRef into xProps["border"]
+            put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]
+            put the backgroundColor of pRef into xProps["bg"]
+            put iconPaths(the itemIcons of pRef) into xProps["icons"]
+            break
+         case "com.livecode.widget.navbar"
+            put the itemNames of pRef into xProps["names"]
+            put the itemLabels of pRef into xProps["labels"]
+            put the itemStyle of pRef into xProps["itemstyle"]
+            put the hilitedItem of pRef into xProps["hilited"]
+            put the opaque of pRef into xProps["opaque"]
+            put the showBorder of pRef into xProps["border"]
+            put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]
+            put the backgroundColor of pRef into xProps["bg"]
+            put iconPaths(the itemIcons of pRef) into xProps["icons"]
+            put iconPaths(the hilitedItemIcons of pRef) into xProps["hiliteicons"]
             break
          default
             repeat for each line tName in sExtensions[tKind]["props"]
@@ -1463,6 +1620,19 @@ private command widgetLook pRef, @xProps, @xColors
       put "missing" into xProps["sig"]
    end try
 end widgetLook
+
+-- The drawings for a list of icon names, one path per line.
+private function iconPaths pNames
+   local tName, tPaths
+   repeat for each item tName in pNames
+      try
+         put iconSVGPathFromName(tName) after tPaths
+      end try
+      put return after tPaths
+   end repeat
+   delete the last char of tPaths
+   return tPaths
+end iconPaths
 
 private command addTextLook pRef, @xProps, @xColors
    put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]
