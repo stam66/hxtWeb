@@ -77,15 +77,50 @@ server to put it on (`root@203.0.113.5`), and press Deploy. The window:
   server over SSH and starts the app, showing progress as it goes;
 - remembers what you typed for each stack.
 
-"Check server" tests the login and offers to install Docker if it is
-missing. Logging in uses your SSH key; a key with a passphrase has to be
-unlocked once in a terminal first (`ssh-add --apple-use-keychain
-~/.ssh/yourkey` on a Mac).
+The window has three cards, with tabs to move between them.
 
-"On the server" lists what is deployed there, with each app's address and
-whether it is running. Refresh reads the list, Show log shows the last
-lines the chosen app wrote (script errors land there), and Remove deletes
-the app from the server after asking.
+**Dashboard**, the first tab, shows what is on a server: each app's name,
+address and how long it has been up. It opens on the server you used last
+and reads it by itself, again whenever you choose another server; Refresh
+reads it once more. The buttons act on the chosen app:
+
+- Stop ends the app. It stays on the server, and its address shows a
+  short "This web app is not running" page until it is started or
+  deployed again. (The same page shows for the few seconds an app takes
+  to start.)
+- Start and Restart run it afresh: its engine ends and a new one begins,
+  so nothing held in memory is kept and its uptime starts from zero.
+- Open in browser visits it, Show log shows the last lines it wrote
+  (script errors land there) and Remove deletes it from the server after
+  asking.
+
+A server set up by an older hxtWeb is brought up to date the first time
+one of these is used.
+
+What that page says can be changed. Stopped page, on the Dashboard, asks
+for a heading and a message for the chosen app; the button of the same
+name on the Servers tab sets them for every app on that server that has
+none of its own. They are shown as plain text, and deploying keeps them.
+An empty heading goes back a step: from the app's page to the server's,
+from the server's to the usual one.
+
+**Servers** holds the servers you deploy to, so their details are typed
+once. Add asks where to log in (`root@203.0.113.5`), for an optional name,
+and which SSH key to use: your default keys or a key file. Only the key
+file's place is stored, never the key or its passphrase. Check server tests
+the login and offers to install Docker if it is missing.
+
+A key with a passphrase has to be unlocked once in a terminal (`ssh-add
+--apple-use-keychain ~/.ssh/yourkey` on a Mac). With the key file chosen
+for the server, a Mac then reads the passphrase from its keychain each
+time, so nothing needs unlocking after a restart. On Windows the OpenSSH
+Authentication Agent service remembers keys added with `ssh-add`; on Linux
+the desktop's keyring usually offers to.
+
+**Deploy** sends a stack: choose it, its web address and the server.
+
+The window is built by its own code the first time it opens in the IDE,
+which is where the dashboard's data grid comes from.
 
 On Windows the window uses the `ssh` and `tar` that come with Windows 10
 and later. That path is written but has not been run on Windows yet.
@@ -135,7 +170,8 @@ stops everything.
 
 On the server, `sh hxtweb/hxtweb-up.sh list` shows what is deployed,
 `sh hxtweb/hxtweb-up.sh log NAME` an app's last lines of output, and
-`sh hxtweb/hxtweb-up.sh remove NAME` deletes an app and stops serving it.
+`sh hxtweb/hxtweb-up.sh remove NAME` deletes an app and stops serving it. `stop NAME`,
+`start NAME` and `restart NAME` do what they say.
 
 **Databases and saved files.** The database library (SQLite, MySQL,
 PostgreSQL), revxml and revzip are loaded for every app. An app's own

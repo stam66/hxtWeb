@@ -4,7 +4,10 @@ Regenerates "hxtWeb Deploy.hyperxtalk", the window you open in the IDE to
 deploy a stack. That file holds only the window's controls; its behavior is
 hxtWebDeploy.hyperxtalkscript, where all the code lives. Run this after
 changing the window's layout there (the window also rebuilds itself when it
-notices its version is out of date, so this is rarely needed):
+notices its version is out of date, so this is rarely needed). Run outside
+the IDE, as here, the dashboard gets a plain list in place of its data
+grid, which only the IDE can make; open the window in the IDE and save it
+to get the grid:
 
    <engine> -ui deploy/tools/make-deploy-window.hyperxtalkscript
 */
