@@ -13,6 +13,9 @@ long-running engine, in the way Xojo web apps work.
 This is a throwaway slice to test the idea, not a framework. It speaks plain HTTP and has no
 login, so it belongs behind an HTTPS front end; see "Limits and protections".
 
+For a plain-language tour of the pieces (the engine, Docker, Caddy, the
+browser script and the library), see [How hxtWeb works](docs/how-it-works.md).
+
 ## Files
 
 | File | Purpose |
