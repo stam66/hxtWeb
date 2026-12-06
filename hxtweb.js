@@ -35,6 +35,22 @@
     '#hxt-stage .hxt-flat{background:none;border:none}' +
     '#hxt-stage svg.hxt-icon{overflow:visible;cursor:default}' +
     '#hxt-stage img.hxt-picture{cursor:default}' +
+    '#hxt-stage svg.hxt-drawn{overflow:hidden;cursor:default}' +
+    '#hxt-stage iframe.hxt-frame{border:0;background:#fff}' +
+    '#hxt-stage .hxt-tree{overflow-x:hidden;overflow-y:auto;box-sizing:border-box;cursor:default;user-select:none}' +
+    '#hxt-stage .hxt-row{display:flex;white-space:nowrap;position:relative}' +
+    '#hxt-stage .hxt-row.hxt-alt::before{content:"";position:absolute;inset:0;background:currentColor;opacity:.1;pointer-events:none}' +
+    '#hxt-stage .hxt-tree.hxt-hover .hxt-row:hover::after{content:"";position:absolute;inset:0;background:var(--hxt-hilite);opacity:.1;pointer-events:none}' +
+    '#hxt-stage .hxt-row.hxt-on{background:var(--hxt-hilite);color:#fff}' +
+    '#hxt-stage .hxt-row span{overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}' +
+    '#hxt-stage .hxt-key{flex:0 0 auto;max-width:100%;padding-right:12px}' +
+    '#hxt-stage .hxt-value{flex:1 1 0;min-width:0}' +
+    '#hxt-stage .hxt-row i{display:inline-block;width:16px;height:100%;vertical-align:top;position:relative}' +
+    '#hxt-stage .hxt-row i.hxt-open::before,#hxt-stage .hxt-row i.hxt-closed::before{content:"";position:absolute;' +
+      'left:2px;top:50%;border:5px solid transparent}' +
+    '#hxt-stage .hxt-row i.hxt-closed::before{border-left-color:currentColor;border-right-width:0;margin-top:-5px}' +
+    '#hxt-stage .hxt-row i.hxt-open::before{border-top-color:currentColor;border-bottom-width:0;margin-top:-3px;left:0}' +
+    '#hxt-stage .hxt-row b{flex:0 0 auto;padding:0 8px;font-weight:normal;cursor:pointer}' +
     '#hxt-stage .hxt-seg{display:flex;overflow:hidden;border:1px solid #9a9a9a;background:#fff}' +
     '#hxt-stage .hxt-seg button{flex:1;min-width:0;border:0;border-left:1px solid #c4c4c4;background:none;' +
       'font:inherit;color:inherit;padding:0 6px;cursor:pointer;display:flex;align-items:center;justify-content:center}' +
@@ -213,6 +229,24 @@
       el.className = 'hxt-bar hxt-nav';
       entry.own = true;
       entry.bar = 'nav';
+    } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.browser') {
+      // another site, in a frame of its own; it cannot reach this page
+      el = document.createElement('iframe');
+      el.className = 'hxt-frame';
+      el.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-same-origin');
+      el.setAttribute('referrerpolicy', 'no-referrer');
+      entry.frame = true;
+      entry.own = true;
+    } else if (c.kind === 'widget' && DRAWN[kindStyle]) {
+      entry.drawn = DRAWN[kindStyle];
+      if (entry.drawn.rows) {
+        el = document.createElement('div');
+        el.className = 'hxt-tree';
+        entry.own = true;
+      } else {
+        el = document.createElementNS(SVG, 'svg');
+        el.setAttribute('class', 'hxt-drawn');
+      }
     } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.switchbutton') {
       el = document.createElement('label');
       el.className = 'hxt-switch';
@@ -433,6 +467,395 @@
     el.style.transform = (entry.flipped === 'true' ? 'scaleY(-1) ' : '') + turn;
   }
 
+  // Widgets that are drawn here from their properties, as the widget's own
+  // code draws them on the desktop: each has the properties it is drawn
+  // from and a function that draws it. Those that move (a clock's hands)
+  // are drawn again by a timer.
+  function shape(tag, attributes, parent) {
+    var el = document.createElementNS(SVG, tag);
+    Object.keys(attributes).forEach(function (key) { el.setAttribute(key, attributes[key]); });
+    parent.appendChild(el);
+    return el;
+  }
+
+  // "r,g,b,a" with each from 0 to 255, as widgets give colours.
+  function paint(value) {
+    var parts = /^(\d+),(\d+),(\d+),(\d+)$/.exec(value || '');
+    if (parts) return 'rgba(' + parts[1] + ',' + parts[2] + ',' + parts[3] + ',' + (parts[4] / 255).toFixed(3) + ')';
+    return colour(value);
+  }
+
+  function area(entry) {
+    var w = entry.rect[2] - entry.rect[0];
+    var h = entry.rect[3] - entry.rect[1];
+    entry.el.textContent = '';
+    entry.el.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    return { w: w, h: h };
+  }
+
+  function swatch(entry) {
+    var size = area(entry);
+    var el = entry.el;
+    var pad = Math.max(4, Math.min(10, Math.min(size.w, size.h) * 0.15));
+    var inner = { x: pad, y: pad, width: Math.max(0, size.w - pad * 2), height: Math.max(0, size.h - pad * 2) };
+    shape('rect', { x: 0.5, y: 0.5, width: Math.max(0, size.w - 1), height: Math.max(0, size.h - 1), rx: 5,
+      fill: '#fff', stroke: 'rgba(0,0,0,0.196)' }, el);
+    if (!entry.color) {
+      // no colour: a red stroke across the empty space
+      shape('line', { x1: pad, y1: pad, x2: size.w - pad, y2: size.h - pad, stroke: '#f00', 'stroke-width': 2 }, el);
+      return;
+    }
+    var alpha = /^\d+,\d+,\d+,(\d+)$/.exec(entry.color);
+    if (alpha && Number(alpha[1]) < 255) {
+      // a see-through colour shows a chequered ground behind it
+      var count = Math.max(1, Math.round(inner.width / 8));
+      var cell = inner.width / count;
+      for (var row = 0; row * cell < inner.height; row++) {
+        for (var col = row % 2; col < count; col += 2) {
+          shape('rect', { x: pad + col * cell, y: pad + row * cell, width: cell,
+            height: Math.min(cell, inner.height - row * cell), fill: 'rgb(220,220,220)' }, el);
+        }
+      }
+    }
+    inner.fill = paint(entry.color);
+    shape('rect', inner, el);
+  }
+
+  function spinner(entry, tick) {
+    var size = area(entry);
+    var count = Math.max(5, Number(entry.count) || 8);
+    var radius = Math.min(size.w, size.h) / 2;
+    var big = radius / count * 2;
+    if (tick) entry.offset = ((entry.offset || 0) + 1) % count;
+    for (var marker = 1; marker <= count; marker++) {
+      var angle = ((entry.offset || 0) + marker) / count * 2 * Math.PI;
+      var scale = 0.3 + 0.7 * marker / count;
+      shape('circle', { cx: size.w / 2 + Math.sin(angle) * (radius - big), cy: size.h / 2 - Math.cos(angle) * (radius - big),
+        r: entry.scale === 'false' ? big * 0.8 : big * scale, fill: colour(entry.color) || '#000', opacity: scale }, entry.el);
+    }
+  }
+
+  function clock(entry, tick) {
+    var now = new Date();
+    var seconds;
+    if (entry.zone !== undefined && entry.zone !== '' && !isNaN(Number(entry.zone))) {
+      // an offset from universal time, in seconds
+      seconds = ((now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds() + Number(entry.zone)) % 86400 + 86400) % 86400;
+    } else {
+      seconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    }
+    if (tick && seconds === entry.shown) return;
+    entry.shown = seconds;
+    var hour = Math.floor(seconds / 3600);
+    var minute = Math.floor(seconds % 3600 / 60);
+    var second = seconds % 60;
+    var colours = (entry.colors || '').split('\n');
+    var night = (hour > 6 && hour < 20) ? 0 : 1;
+    var size = area(entry);
+    var el = entry.el;
+    var radius = Math.min(size.w, size.h) / 2;
+    var cx = size.w / 2;
+    var cy = size.h / 2;
+    var font = radius / 5;
+    shape('circle', { cx: cx, cy: cy, r: radius, fill: paint(colours[8 + night]) || 'none' }, el);
+    shape('circle', { cx: cx, cy: cy, r: radius * 0.06, fill: paint(colours[4 + night]) || '#000' }, el);
+    for (var number = 1; number <= 12; number++) {
+      var angle = number % 12 * Math.PI / 6;
+      var label = shape('text', { x: cx + Math.sin(angle) * (radius - font), y: cy - Math.cos(angle) * (radius - font),
+        'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': font,
+        'font-family': 'Helvetica Neue, Helvetica, Arial, sans-serif', 'font-weight': 300,
+        fill: paint(colours[night]) || '#000' }, el);
+      label.textContent = number;
+    }
+    function hand(length, turn, width, fill) {
+      shape('line', { x1: cx, y1: cy, x2: cx, y2: cy - length, stroke: fill || '#000', 'stroke-width': width,
+        transform: 'rotate(' + turn + ' ' + cx + ' ' + cy + ')' }, el);
+    }
+    hand(radius * 0.7, 6 * minute, size.w / 2 * 0.03, paint(colours[4 + night]));
+    hand(radius * 0.45, 30 * (hour + minute / 60), size.w / 2 * 0.03, paint(colours[2 + night]));
+    hand(radius * 0.7, 6 * second, size.w / 2 * 0.015, paint(colours[6 + night]));
+    shape('circle', { cx: cx, cy: cy, r: radius * 0.02, fill: paint(colours[6 + night]) || '#000' }, el);
+  }
+
+  // Text is measured as the graph widget measures it, to leave the same
+  // room for its labels.
+  var ruler = document.createElement('canvas').getContext('2d');
+
+  function graph(entry) {
+    var size = area(entry);
+    var el = entry.el;
+    var fontSize = Number(entry.size) || 13;
+    var family = getComputedStyle(stage).fontFamily || 'sans-serif';
+    ruler.font = fontSize + 'px ' + family;
+    var textHeight = fontSize * 1.25;
+    function wide(text) { return ruler.measureText(String(text)).width; }
+    function plain(number) { return String(Number(Number(number).toFixed(6))); }
+
+    var ink = colour(entry.color) || '#000';
+    var labels = [];
+    var series = [];
+    (entry.data || '').split('\n').forEach(function (line, row) {
+      var parts = line.split(',');
+      labels.push(parts[0]);
+      for (var k = 1; k < parts.length; k++) {
+        if (!series[k - 1]) series[k - 1] = [];
+        var value = parseFloat(parts[k]);
+        series[k - 1][row] = isNaN(value) ? 0 : value;
+      }
+    });
+    var steps = labels.length - 1;
+    if (steps < 1) return;
+    var yMin = null;
+    var yMax = null;
+    series.forEach(function (points) {
+      for (var i = 0; i < labels.length; i++) {
+        if (points[i] === undefined) continue;
+        yMin = yMin === null ? points[i] : Math.min(yMin, points[i]);
+        yMax = yMax === null ? points[i] : Math.max(yMax, points[i]);
+      }
+    });
+    if (yMin === null) { yMin = 0; yMax = 0; }
+    var numeric = labels.every(function (label) { return label.trim() !== '' && !isNaN(Number(label)); });
+    var xMin = numeric ? Math.min.apply(null, labels.map(Number)) : null;
+    var xMax = numeric ? Math.max.apply(null, labels.map(Number)) : null;
+    var mark = (entry.hilited || '').split(',');
+    if (mark.length === 2 && !isNaN(parseFloat(mark[1]))) {
+      if (numeric && !isNaN(parseFloat(mark[0]))) {
+        xMin = Math.min(xMin, parseFloat(mark[0]));
+        xMax = Math.max(xMax, parseFloat(mark[0]));
+      }
+      yMin = Math.min(yMin, parseFloat(mark[1]));
+      yMax = Math.max(yMax, parseFloat(mark[1]));
+    } else {
+      mark = null;
+    }
+    var span = (yMax - yMin) || 1;
+    var increment = (yMax - yMin) / steps;
+
+    // the room the labels need decides where the grid goes
+    var pad = Math.max(size.h * 0.02, 5);
+    var leftOver = wide(labels[0]) / 2;
+    var rightOver = wide(labels[steps]) / 2;
+    var yWidth = 0;
+    for (var i = 0; i <= steps; i++) yWidth = Math.max(yWidth, wide(plain(yMin + increment * i)));
+    var cell = (size.w - Math.max(leftOver, yWidth + pad) - 2 * pad) / steps;
+    var rows = 1;
+    for (i = 1; i <= steps; i++) {
+      if (wide(labels[i]) / 2 + wide(labels[i - 1]) / 2 > cell) rows = 2;
+    }
+    var left = Math.max(yWidth, leftOver) + pad;
+    var bottom = size.h - (Math.max(rows * (textHeight + pad), textHeight / 2) + pad);
+    var top = pad + textHeight / 2;
+    var right = size.w - pad - rightOver;
+    var cellW = (right - left) / steps;
+    var cellH = (bottom - top) / steps;
+    var words = { 'font-size': fontSize, fill: ink, 'fill-opacity': 150 / 255, 'dominant-baseline': 'central' };
+
+    function word(text, x, y, anchor) {
+      var attributes = { x: x, y: y, 'text-anchor': anchor };
+      Object.keys(words).forEach(function (key) { attributes[key] = words[key]; });
+      shape('text', attributes, el).textContent = text;
+    }
+    for (i = 0; i <= steps; i++) {
+      word(Math.round(yMin + increment * i), left - pad, bottom - i * cellH, 'end');
+      word(labels[i], left + i * cellW, (size.h + size.h - (((i + 1) % rows) + 1) * (textHeight + pad)) / 2, 'middle');
+    }
+
+    var lines = '';
+    for (i = 0; i <= steps; i++) {
+      if (entry.xlines !== 'false') lines += 'M' + left + ' ' + (top + cellH * i) + 'H' + right;
+      if (entry.ylines !== 'false') lines += 'M' + (left + cellW * i) + ' ' + top + 'V' + bottom;
+    }
+    if (lines) shape('path', { d: lines, stroke: ink, 'stroke-opacity': 50 / 255, 'stroke-width': 1, fill: 'none',
+      'shape-rendering': 'crispEdges' }, el);
+
+    var colours = (entry.colors || '').split('\n');
+    var styles = entry.markers ? entry.markers.split('\n') : [];
+    var icons = (entry.icons || '').split('\n');
+    var builtIn = ['filled circle', 'filled square', 'filled diamond', 'circle', 'square', 'diamond'];
+    var markerSize = (Number(entry.mscale) || 1) * 4;
+    series.forEach(function (points, index) {
+      var fill = paint(colours[index]) || ink;
+      var line = '';
+      var style = styles.length ? (styles[index] || builtIn[index % 6]) : '';
+      for (var i = 0; i < labels.length; i++) {
+        if (points[i] === undefined) continue;
+        var x = left + i * cellW;
+        var y = bottom - (bottom - top) * (points[i] - yMin) / span;
+        line += (line ? 'L' : 'M') + x + ' ' + y;
+        if (!style) continue;
+        var look = style.indexOf('filled') >= 0 ? { fill: fill } : { fill: 'none', stroke: fill };
+        if (style.indexOf('circle') >= 0) {
+          look.cx = x; look.cy = y; look.r = markerSize;
+          shape('circle', look, el);
+        } else if (style.indexOf('square') >= 0 || style.indexOf('diamond') >= 0) {
+          look.x = x - markerSize; look.y = y - markerSize; look.width = markerSize * 2; look.height = markerSize * 2;
+          if (style.indexOf('diamond') >= 0) look.transform = 'rotate(45 ' + x + ' ' + y + ')';
+          shape('rect', look, el);
+        } else if (icons[index]) {
+          // any other name is an icon, fitted to the marker's square
+          var holder = shape('svg', { x: x - markerSize, y: y - markerSize, width: markerSize * 2, height: markerSize * 2 }, el);
+          var drawing = shape('path', { d: icons[index], fill: fill }, holder);
+          var box = drawing.getBBox();
+          if (box.width > 0 && box.height > 0) holder.setAttribute('viewBox', box.x + ' ' + box.y + ' ' + box.width + ' ' + box.height);
+        }
+      }
+      if (entry.lines !== 'false' && line) shape('path', { d: line, stroke: fill, 'stroke-width': 1, fill: 'none' }, el);
+    });
+
+    shape('path', { d: 'M' + (left + 0.5) + ' ' + top + 'V' + bottom + 'M' + left + ' ' + (bottom - 0.5) + 'H' + right,
+      stroke: ink, 'stroke-opacity': 150 / 255, 'stroke-width': 1, fill: 'none', 'shape-rendering': 'crispEdges' }, el);
+
+    if (mark) {
+      var markX = null;
+      if (numeric && !isNaN(parseFloat(mark[0])) && xMax > xMin) {
+        markX = (right - left) * (parseFloat(mark[0]) - xMin) / (xMax - xMin);
+      } else if (labels.indexOf(mark[0]) >= 0) {
+        markX = labels.indexOf(mark[0]) * cellW;
+      }
+      if (markX !== null) {
+        var px = left + markX;
+        var py = bottom - (bottom - top) * (parseFloat(mark[1]) - yMin) / span;
+        var shade = (!entry.hcolor || entry.hcolor === '0,0,0,255') ? ink : paint(entry.hcolor);
+        shape('path', { d: 'M' + left + ' ' + py + 'H' + px + 'V' + bottom, stroke: shade, 'stroke-width': 1,
+          'stroke-dasharray': '4 4', fill: 'none', 'shape-rendering': 'crispEdges' }, el);
+        shape('circle', { cx: px, cy: py, r: 3, fill: shade }, el);
+      }
+    }
+  }
+
+  // A tree view: the rows the server says are showing, sorted as the widget
+  // sorts them. A click on a row's arrow opens or closes it, a click
+  // elsewhere on it chooses it, and a second click acts on it. The server
+  // does each of those to the real widget and sends the rows back. (The
+  // widget itself sends hiliteChanged when a row is chosen, so the browser
+  // does not ask for it.)
+  function tree(entry) {
+    var el = entry.el;
+    var keep = el.scrollTop;
+    el.textContent = '';
+    var fontSize = Number(entry.size) || 13;
+    var rowHeight = Number(entry.rowheight) > 0 ? Number(entry.rowheight) + 8 : fontSize + 8;
+    var delimiter = entry.delim || ',';
+    var chosen = entry.hilited || '';
+    if (chosen.slice(-delimiter.length) === delimiter) chosen = chosen.slice(0, -delimiter.length);
+    var ink = colour(entry.color) || 'rgb(50,50,50)';
+    var hilite = paint(entry.hilitecolor) || colour(entry.hilitecolor) || 'rgb(10,95,244)';
+    el.style.background = colour(entry.bg) || 'rgb(244,244,244)';
+    el.style.color = ink;
+    el.style.fontSize = fontSize + 'px';
+    el.style.border = entry.border === 'false' ? '0' : '1px solid ' + (paint(entry.bordercolor) || colour(entry.bordercolor) || 'rgb(109,109,109)');
+    el.style.setProperty('--hxt-hilite', hilite);
+    el.classList.toggle('hxt-hover', entry.hover !== 'false');
+
+    // rows arrive parent first; rebuild the branches to sort each one
+    var root = { children: [] };
+    var open = [root];
+    (entry.rows ? entry.rows.split('\n') : []).forEach(function (line) {
+      var parts = line.split('\t');
+      var level = Number(parts[0]);
+      var node = { kind: parts[1], key: parts[2] || '', value: parts.slice(3).join('\t'), children: [], level: level };
+      if (!open[level]) return;
+      open[level].children.push(node);
+      open[level + 1] = node;
+      open.length = level + 2;
+    });
+    var order = (entry.sort || 'numeric ascending').split(' ');
+    var up = order[1] !== 'descending';
+    function compare(a, b) {
+      var x = a.key;
+      var y = b.key;
+      if (order[0] === 'numeric') {
+        var nx = x.trim() === '' ? NaN : Number(x);
+        var ny = y.trim() === '' ? NaN : Number(y);
+        // numbers come first, whichever way the rest is sorted
+        if (isNaN(nx) !== isNaN(ny)) return isNaN(nx) ? 1 : -1;
+        if (!isNaN(nx) && nx !== ny) { x = nx; y = ny; }
+      }
+      if (x === y) return 0;
+      return (x < y) === up ? -1 : 1;
+    }
+    var trim = Number(entry.trim) || 0;
+    var keyWidth = (entry.values !== 'false' && entry.separator === 'true')
+      ? Math.round((Number(entry.ratio) || 0.5) * (entry.rect[2] - entry.rect[0])) : 0;
+    var count = 0;
+
+    function act(what, path, message) {
+      if (what) dirty['w_' + entry.id] = what + '\n' + path;
+      else dirty['p_' + entry.id] = path;
+      send(entry.id, message);
+    }
+    function add(node, path) {
+      count += 1;
+      var row = document.createElement('div');
+      row.className = 'hxt-row' + (path === chosen ? ' hxt-on' : '') + (entry.alternate !== 'false' && count % 2 === 0 ? ' hxt-alt' : '');
+      row.style.height = rowHeight + 'px';
+      row.style.lineHeight = rowHeight + 'px';
+      var key = document.createElement('span');
+      key.className = 'hxt-key';
+      key.style.paddingLeft = (6 + node.level * 16) + 'px';
+      if (keyWidth) key.style.width = keyWidth + 'px';
+      var arrow = document.createElement('i');
+      var branch = node.kind === 'o' || node.kind === 'c';
+      if (branch) arrow.className = node.kind === 'o' ? 'hxt-open' : 'hxt-closed';
+      key.appendChild(arrow);
+      var shown = node.key.slice(trim);
+      key.appendChild(document.createTextNode(entry.itemstyle === 'true' ? '[' + shown + ']' : shown));
+      row.appendChild(key);
+      if (!branch && entry.values !== 'false') {
+        var value = document.createElement('span');
+        value.className = 'hxt-value';
+        value.textContent = node.value;
+        row.appendChild(value);
+        if (node.kind === 'L') {
+          var more = document.createElement('b');
+          more.textContent = '\u2026';
+          more.title = 'Show the whole value';
+          more.addEventListener('click', function (event) {
+            event.stopPropagation();
+            act('', path, 'actionInspect');
+          });
+          row.appendChild(more);
+        }
+      }
+      arrow.addEventListener('click', function (event) {
+        if (!branch) return;
+        event.stopPropagation();
+        act(node.kind === 'o' ? 'fold' : 'unfold', path, 'fold');
+      });
+      row.addEventListener('click', function (event) {
+        if (event.detail > 1) {
+          if (branch) act(node.kind === 'o' ? 'fold' : 'unfold', path, 'fold');
+          else act('', path, 'actionDoubleClick');
+        } else {
+          act(path === chosen ? 'unselect' : 'select', path, 'choose');
+        }
+      });
+      el.appendChild(row);
+      node.children.sort(compare).forEach(function (child) { add(child, path + delimiter + child.key); });
+    }
+    root.children.sort(compare).forEach(function (child) { add(child, child.key); });
+    el.scrollTop = keep;
+  }
+
+  var DRAWN = {
+    'com.livecode.widget.linegraph': { keys: ['data', 'colors', 'xlines', 'ylines', 'lines', 'markers', 'mscale',
+      'hilited', 'hcolor', 'color', 'size', 'icons'], draw: graph },
+    'com.livecode.widget.treeview': { keys: ['rows', 'hilited', 'delim', 'sort', 'itemstyle', 'trim', 'alternate',
+      'border', 'hover', 'values', 'separator', 'ratio', 'rowheight', 'size', 'color', 'bg', 'hilitecolor',
+      'bordercolor'], draw: tree, rows: true },
+    'com.livecode.widget.colorswatch': { keys: ['color'], draw: swatch },
+    'com.livecode.widget.spinner': { keys: ['count', 'scale', 'color'], draw: spinner, moves: true },
+    'com.livecode.widget.clock': { keys: ['zone', 'colors'], draw: clock, moves: true }
+  };
+
+  // The ones that move, while they are still on the page.
+  var moving = [];
+  setInterval(function () {
+    moving = moving.filter(function (entry) { return controls[entry.id] === entry; });
+    moving.forEach(function (entry) { entry.drawn.draw(entry, true); });
+  }, 300);
+
   // A segmented control: one button per item, the chosen ones highlighted.
   function segments(entry) {
     var el = entry.el;
@@ -588,6 +1011,21 @@
           if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }
         });
         if (entry.redraw) { entry.redraw = false; icon(entry); }
+      } else if (entry.frame) {
+        if (c.url !== undefined) {
+          // only web addresses: nothing that would run as this page
+          if (/^https?:\/\//i.test(c.url)) el.src = c.url;
+          else el.removeAttribute('src');
+        }
+      } else if (entry.drawn) {
+        entry.drawn.keys.forEach(function (key) {
+          if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }
+        });
+        if (entry.redraw || c.rect !== undefined) {
+          entry.redraw = false;
+          entry.drawn.draw(entry);
+          if (entry.drawn.moves && moving.indexOf(entry) < 0) moving.push(entry);
+        }
       } else if (entry.bar) {
         ['names', 'labels', 'icons', 'hiliteicons', 'itemstyle', 'hilited', 'label', 'showlabel', 'firstleft',
           'theme', 'opaque', 'border', 'color', 'bg'].forEach(function (key) {

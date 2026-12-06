@@ -169,6 +169,11 @@ the server keeps for a short while.
 - lists and table-style data grids: rows in an HTML table;
 - graphics and icon widgets: SVG shapes;
 - header bars, navigation bars and segmented controls: rows of buttons;
+- line graphs, clocks, spinners and colour swatches: SVG, drawn from the
+  widget's properties as the widget draws itself on the desktop;
+- tree views: rows that fold and unfold;
+- browser widgets: a frame showing the same address;
+- any other widget: a picture of it made on the server;
 - groups: a box that holds and clips its children.
 
 Every control sits at the exact pixel position it has in the stack, so the
@@ -235,7 +240,7 @@ up to the stack.
    "busy" page. It is a safety setting, changed with "max visitors".
 2. **Memory.** Every visitor has a copy of the stack in memory. On a 1 GB
    server: Docker and Caddy about 120 MB, an idle app under 20 MB, each
-   visitor roughly 0.6 MB for a 135-control stack.
+   visitor roughly 0.6 MB for a stack of 135 controls.
 3. **One event at a time.** The engine runs scripts on a single thread, so
    an app works through visitors' events in a queue. This is the real
    ceiling. It depends on how many visitors are active at once and how long
@@ -254,20 +259,32 @@ What follows:
   would need each visitor pinned to one copy, and globals or files shared
   between visitors would no longer be shared across copies.
 
+## Where an event's time goes
+
+Measured on a Mac; the README's "What an event costs" has the table.
+
+- hxtWeb's own work after a handler is about 1 to 4 ms for the stacks
+  tried. Nearly all of it is reading the controls' properties. Comparing
+  them is about a tenth, and writing the JSON is too small to matter.
+- For those apps the handler takes longer than hxtWeb does. One app spends
+  about 22 ms an event, of which hxtWeb's part is about 2 ms.
+- A table-style data grid is read as one control, so it is cheap.
+- hxtWeb writes its own JSON. A general JSON library (PhotonJSON was
+  tried) is also xTalk and was slower, 7 times on the usual small message.
+
 ## Would a cut-down engine help?
 
 Not much. It would trim image size, start-up time, some of an idle app's
 memory and the X11 dependency. It would not change the time per event (the
-handler, plus walking and comparing the card's controls, all in xTalk; with
+handler, plus reading and comparing the card's controls, all in xTalk; with
 `-ui` nothing is drawn already), the memory per visitor (the stack copy) or
 the single thread.
 
-What would help is adding to the engine. The engine knows when a property
+Adding to the engine would help a little. The engine knows when a property
 is set. If it could report which controls changed since last asked, the
-library would skip the walk-and-compare on every event. Building the JSON
-and serving HTTP natively would be smaller gains of the same kind. None of
-this has been profiled inside the engine or tried, so there is no figure
-for what it would gain.
+library would read only those. But that reading is a few milliseconds an
+event at most, and less than the handlers of the apps measured, so the
+gain would be small for apps like them. It has not been tried.
 
-Until then the cheaper gains are in how stacks are written: fewer controls
-on a card, fast handlers, and heavy work kept out of event handlers.
+The larger gains are in how stacks are written: fast handlers, heavy work
+kept out of event handlers, and fewer controls on a card.

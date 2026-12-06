@@ -20,7 +20,8 @@ constant kIdleSeconds = 30
 constant kMaxSessions = 200
 constant kEventsPerSecond = 40
 constant kMaxBodyBytes = 1000000
-constant kEvents = "mouseUp,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked,hiliteChanged"
+constant kEvents = "mouseUp,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked,hiliteChanged,actionDoubleClick,actionInspect"
+constant kTreeRows = 2000
 
 local sTemplate      -- short name of the stack that sessions are cloned from
 local sFolder        -- folder holding hxtweb.js
@@ -232,7 +233,7 @@ private command sendResponse pSocket, pStatus, pType, pBody
    -- A page may only load its own script and images, and may not be shown
    -- inside another site's page.
    if pType begins with "text/html" then
-      put "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'" & crlf into tExtra
+      put "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http: https:; frame-ancestors 'self'" & crlf into tExtra
    end if
    write "HTTP/1.1" && pStatus & crlf & \
          "Content-Type:" && pType & crlf & \
@@ -808,6 +809,27 @@ private command handleEvent pSocket, pParams
                   set the hilitedItem of tRef to pParams[tKey]
                   put the hilitedItem of tRef into sSessions[tID]["snap"]["c"][tControl]["hilited"]
                end if
+            else if sSessions[tID]["snap"]["c"][tControl]["style"] is "com.livecode.widget.treeview" then
+               -- what was done, then the path of the row it was done to
+               switch line 1 of pParams[tKey]
+                  case "select"
+                  case "unselect"
+                     -- the widget sends hiliteChanged itself, a moment
+                     -- later; what that handler changes is looked for then
+                     if line 1 of pParams[tKey] is "select" then
+                        treeSelect tRef, line 2 of pParams[tKey]
+                     else
+                        treeSelect tRef, empty
+                     end if
+                     put true into sDirty[tID]
+                     break
+                  case "fold"
+                     treeFold tRef, line 2 of pParams[tKey], true
+                     break
+                  case "unfold"
+                     treeFold tRef, line 2 of pParams[tKey], false
+                     break
+               end switch
             else if sSessions[tID]["snap"]["c"][tControl]["style"] is "com.livecode.widget.headerbar" then
                -- Which action was pressed. On the desktop a script reads
                -- "the mouseAction of" the header bar; that cannot be set, so
@@ -858,6 +880,11 @@ private command handleEvent pSocket, pParams
                break
             case "linkClicked"
                dispatch "linkClicked" to tRef with pParams["k_" & tControl]
+               break
+            case "actionDoubleClick"
+            case "actionInspect"
+               -- a tree view row: the message carries its path
+               dispatch pParams["msg"] to tRef with pParams["p_" & tControl]
                break
             case "listClick"
                dispatch "selectionChanged" to tRef
@@ -1585,6 +1612,67 @@ private command widgetLook pRef, @xProps, @xColors
          case "com.livecode.widget.switchbutton"
             put the highlight of pRef into xProps["hilite"]
             break
+         case "com.livecode.widget.colorswatch"
+            put the swatchColor of pRef into xProps["color"]
+            break
+         case "com.livecode.widget.spinner"
+            put the markerCount of pRef into xProps["count"]
+            put the scaleMarkers of pRef into xProps["scale"]
+            put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]
+            break
+         case "com.livecode.widget.clock"
+            -- the browser draws the hands and keeps them moving; with no
+            -- time zone set it shows the visitor's own time, as a desktop
+            -- clock shows its computer's
+            put the timeZone of pRef into xProps["zone"]
+            put the dayNumberColor of pRef & return & the nightNumberColor of pRef & return & \
+                  the dayHourHandColor of pRef & return & the nightHourHandColor of pRef & return & \
+                  the dayMinuteHandColor of pRef & return & the nightMinuteHandColor of pRef & return & \
+                  the daySecondHandColor of pRef & return & the nightSecondHandColor of pRef & return & \
+                  the dayFaceColor of pRef & return & the nightFaceColor of pRef into xProps["colors"]
+            break
+         case "com.livecode.widget.linegraph"
+            put the graphData of pRef into xProps["data"]
+            put the graphColors of pRef into xProps["colors"]
+            put the graphXLines of pRef into xProps["xlines"]
+            put the graphYLines of pRef into xProps["ylines"]
+            put the showLines of pRef into xProps["lines"]
+            put the markerStyles of pRef into xProps["markers"]
+            put the markerScale of pRef into xProps["mscale"]
+            put the hilitedCoordinates of pRef into xProps["hilited"]
+            put the hilitedCoordinatesColor of pRef into xProps["hcolor"]
+            put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]
+            put the effective textSize of pRef into xProps["size"]
+            -- a marker may be any icon: its drawing, one line per marker
+            put xProps["markers"] into tValue
+            replace return with comma in tValue
+            if tValue is not empty then put iconPaths(tValue) into xProps["icons"]
+            break
+         case "com.livecode.widget.treeview"
+            -- only the rows that are showing: what is folded away is not sent
+            put treeRows(pRef) into xProps["rows"]
+            put the hilitedElement of pRef into xProps["hilited"]
+            put the pathDelimiter of pRef into xProps["delim"]
+            put the sortType of pRef && the sortOrder of pRef into xProps["sort"]
+            put the arrayStyle of pRef into xProps["itemstyle"]
+            put the charsToTrimFromKey of pRef into xProps["trim"]
+            put the alternateRowBackgrounds of pRef into xProps["alternate"]
+            put the showBorder of pRef into xProps["border"]
+            put the showHover of pRef into xProps["hover"]
+            put the showValues of pRef into xProps["values"]
+            put the showSeparator of pRef into xProps["separator"]
+            put the separatorRatio of pRef into xProps["ratio"]
+            put the textHeight of pRef into xProps["rowheight"]
+            put the effective textSize of pRef into xProps["size"]
+            put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]
+            put the backgroundColor of pRef into xProps["bg"]
+            put the hiliteColor of pRef into xProps["hilitecolor"]
+            put the borderColor of pRef into xProps["bordercolor"]
+            break
+         case "com.livecode.widget.browser"
+            -- shown as a frame holding the same address
+            put the URL of pRef into xProps["url"]
+            break
          case "com.livecode.widget.headerbar"
             put the label of pRef into xProps["label"]
             put the showLabel of pRef into xProps["showlabel"]
@@ -1627,6 +1715,84 @@ private command widgetLook pRef, @xProps, @xColors
       put "missing" into xProps["sig"]
    end try
 end widgetLook
+
+-- The rows a tree view is showing, one per line: how deep, what it is ("o"
+-- an open branch, "c" a closed one, "l" a value, "L" a value too long to
+-- show whole), the key and the value, separated by tabs. They are in the
+-- array's own order; the browser sorts them as the widget would.
+private function treeRows pRef
+   local tRows, tCount
+   put 0 into tCount
+   treeLevel the arrayData of pRef, the foldState of pRef, 0, tRows, tCount
+   delete the last char of tRows
+   return tRows
+end treeRows
+
+private command treeLevel pData, pFold, pLevel, @xRows, @xCount
+   local tKey, tShown, tValue, tKind
+   if pData is not an array then exit treeLevel
+   repeat for each key tKey in pData
+      if xCount >= kTreeRows then exit repeat
+      add 1 to xCount
+      put tKey into tShown
+      replace tab with space in tShown
+      replace return with space in tShown
+      if pData[tKey] is an array then
+         if pFold[tKey]["folded"] is false then
+            put pLevel & tab & "o" & tab & tShown & return after xRows
+            treeLevel pData[tKey], pFold[tKey]["array"], pLevel + 1, xRows, xCount
+         else
+            put pLevel & tab & "c" & tab & tShown & return after xRows
+         end if
+      else
+         put pData[tKey] into tValue
+         put "l" into tKind
+         if tValue contains return or the number of chars in tValue > 300 then
+            put "L" into tKind
+            put char 1 to 300 of line 1 of tValue into tValue
+         end if
+         replace tab with space in tValue
+         put pLevel & tab & tKind & tab & tShown & tab & tValue & return after xRows
+      end if
+   end repeat
+end treeLevel
+
+-- Chooses a row of a tree view, or none. The widget works out its rows as
+-- it is drawn, and until it has been drawn once it cannot choose one; on a
+-- server nothing draws it, so if choosing fails it is drawn (to nowhere)
+-- and asked again.
+private command treeSelect pRef, pPath
+   local tPicture
+   try
+      set the hilitedElement of pRef to pPath
+   catch tPicture
+      export snapshot from pRef to tPicture as PNG
+      set the hilitedElement of pRef to pPath
+   end try
+end treeSelect
+
+-- Opens or closes one branch of a tree view, as a click on its arrow does.
+private command treeFold pRef, pPath, pFolded
+   local tState, tKeys, tKey, tCount, tDelimiter
+   put the foldState of pRef into tState
+   put the pathDelimiter of pRef into tDelimiter
+   if tDelimiter is empty then put comma into tDelimiter
+   set the itemDelimiter to tDelimiter
+   put 0 into tCount
+   repeat for each item tKey in pPath
+      if tCount > 0 then
+         add 1 to tCount
+         put "array" into tKeys[tCount]
+      end if
+      add 1 to tCount
+      put tKey into tKeys[tCount]
+   end repeat
+   if tCount is 0 then exit treeFold
+   add 1 to tCount
+   put "folded" into tKeys[tCount]
+   put pFolded into tState[tKeys]
+   set the foldState of pRef to tState
+end treeFold
 
 -- The drawings for a list of icon names, one path per line.
 private function iconPaths pNames

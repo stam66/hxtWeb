@@ -218,6 +218,12 @@ droplet, with an `sslip.io` address for the certificate).
 | Switch widget | a switch | `hiliteChanged` |
 | Header bar widget | title and action icons | `mouseUp`, with `the mouseAction of me` giving the action |
 | Navigation bar widget | a row of icons and labels | `hiliteChanged` |
+| Tree view widget | rows that fold and unfold, sorted as the widget sorts them | `hiliteChanged`, `actionDoubleClick`, `actionInspect` |
+| Line graph widget | the same graph, drawn as SVG | `mouseDown`, `mouseUp` |
+| Clock widget | a clock that keeps time in the browser | `mouseDown`, `mouseUp` |
+| Spinner widget | a spinner that turns in the browser | `mouseDown`, `mouseUp` |
+| Colour swatch widget | the swatch in its colour | `mouseDown`, `mouseUp` |
+| Browser widget | a frame showing the same address | none |
 | Any other widget | a picture of it, refreshed when its properties change | `mouseDown`, `mouseUp` |
 
 Only colours the stack's author set are sent. Colours that come from the
@@ -238,6 +244,20 @@ A widget shown as a picture is display only: a click reaches its script as
 `mouseUp`, but not the widget's own handling of where it was clicked. A
 picture does not move by itself either (a clock shows the time it was
 drawn). Widgets that draw with the graphics card cannot be shown.
+
+Limits of the widgets drawn in the browser:
+
+- Tree view: read-only. A visitor can choose, fold and unfold rows, but
+  not add or delete them. Only the first 2000 rows are sent.
+- Clock: with no time zone set it shows the visitor's time, not the
+  server's.
+- Colour swatch: a click reaches the script as `mouseUp`; the widget's own
+  colour dialog does not open. Use `answer color` and set its `swatchColor`.
+- Browser widget: only its `URL` is shown, not `htmlText`, and only `http`
+  and `https` addresses. A site that forbids being framed shows empty.
+  The page is loaded by the visitor's browser, not by the server, and the
+  widget's messages and `do ... in widget` do not work.
+- Tile widget: still a picture; its colours cannot be read from script.
 
 A header bar's script asks `the mouseAction of me` which action was
 clicked. Nothing is really clicked on the server, so scripts are read as
@@ -285,8 +305,9 @@ Measured on a 1 GB, one-processor droplet (about $6 a month) over the
 internet, with two real apps:
 
 - **Memory.** Docker and the front end take about 120 MB; an idle app under
-  20 MB; each connected visitor roughly 0.6 MB for a 135-control stack. A
-  hundred idle visitors left about 400 MB free.
+  20 MB; each connected visitor roughly 0.6 MB for a stack of 135 controls
+  (most of them inside its two data grids). A hundred idle visitors left
+  about 400 MB free.
 - **Idle visitors cost almost no processor time**: 100 connected and doing
   nothing used about 3%.
 - **Active visitors are limited by the single processor**, because each app
@@ -305,6 +326,44 @@ measured again.
 So a server this size suits tens of people using an app at once, and
 hundreds merely connected. Apps do not slow each other's event handling
 beyond sharing the one processor.
+
+## What an event costs
+
+After a handler has run, hxtWeb reads the card's controls, compares them
+with what the browser last saw and sends the differences. Measured on a
+Mac (Apple silicon, release engine, headless, each figure the mean of 50
+runs), with real stacks set up as they are on a server:
+
+| Stack | Controls sent | Reading them | Comparing | JSON for one changed field |
+|---|---|---|---|---|
+| Regex builder (2 data grids) | 29 | 1.9 ms | about 0.3 ms | 0.008 ms |
+| Theme demo (1 data grid, 3 widgets) | 22 | 1.2 ms | about 0.2 ms | 0.006 ms |
+| TinyColor demo (no grids) | 70 | 3.0 ms | 0.5 ms | 0.006 ms |
+
+The comparing figures for the first two are scaled from runs with more
+controls (about 0.009 ms a control); the others were measured directly. A
+server's processor is slower, so expect larger numbers there in the same
+proportions.
+
+What they say:
+
+- **Reading the controls is nearly all of hxtWeb's own work.** Comparing
+  is about a tenth of it, and writing the JSON too small to matter.
+- **For these apps the handler costs more than hxtWeb does.** The regex
+  builder manages about 45 events a second on the same Mac, some 22 ms an
+  event, of which hxtWeb's part is about 2 ms. Making handlers quicker is
+  what raises the number of people an app can serve.
+- **A data grid is cheap as a table.** With the data grid library loaded,
+  a table-style grid is read as one control. Without it the regex
+  builder's grids are 106 separate controls and reading takes 5.6 ms.
+- **A control is read by its id.** `control id 5 of stack "x"` is found in
+  about a quarter of the time of the long id ('button id 5 of group id 7 of
+  card id 1002 of stack "x"'), and that is paid for every property. Reading
+  this way took the three stacks above from 2.5, 1.6 and 5.0 ms to the
+  figures shown, with identical results.
+- **hxtWeb's own JSON writer was kept.** The same messages through the
+  PhotonJSON library took 0.06 ms for one changed field (7 times longer)
+  and 9.0 ms against 6.8 ms for a whole card of 33 KB.
 
 ## When a session starts
 
@@ -419,8 +478,8 @@ With the library loaded, the function `isWebApp()` gives the same answer.
 - A proper colour picker. `answer color` currently shows the browser's own
   colour control inside a dialog, which needs a second click to open and
   looks different in every browser.
-- More widgets as real web controls (the browser widget, the tree view);
-  today they are pictures.
+- A way for a widget's author to supply its web version, so widgets that
+  do not ship with the engine need not be pictures.
 - Running the deploy window on Windows, and confirming it.
 - A ready-made server image, so a server downloads it and need not build
   it (a few minutes saved on the first deploy).
