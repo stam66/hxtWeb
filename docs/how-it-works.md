@@ -334,7 +334,10 @@ deploy window, or `appearance = dark` in `app.conf`. The page's own colours
 and `the webAppearance` then use that, whatever the visitor's device says.
 
 Two things stay as they are: colours you set yourself, in both modes, and
-widgets the engine draws as pictures, which are drawn in light.
+widgets the engine draws as pictures. Before drawing one for a visitor the
+library sets its `hxtAppearance` to that visitor's light or dark. A widget
+that has that property (the icon picker does, and a widget of your own can)
+draws for it; one that has not is drawn in light.
 
 ## What limits the number of visitors
 

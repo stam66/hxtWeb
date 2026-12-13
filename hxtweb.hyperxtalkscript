@@ -2017,6 +2017,20 @@ private command widgetLook pRef, @xProps, @xColors
             put iconPaths(the hilitedItemIcons of pRef) into xProps["hiliteicons"]
             break
          default
+            -- A widget drawn by the engine is drawn in the server's own
+            -- appearance, which is light. One with an hxtAppearance
+            -- property (several that come with the IDE have one, and a
+            -- widget of your own can) is told the visitor's, and draws its
+            -- default colours for it. On any other the line below only
+            -- leaves a custom property behind.
+            try
+               put char offset("stack ", pRef) to -1 of pRef into tName
+               put the webAppearance of tName into tValue
+               if tValue is among the items of "light,dark" then
+                  if the hxtAppearance of pRef is not tValue then set the hxtAppearance of pRef to tValue
+                  put "appearance=" & tValue & return after tAll
+               end if
+            end try
             repeat for each line tName in sExtensions[tKind]["props"]
                try
                   put value("the" && tName && "of" && pRef) into tValue

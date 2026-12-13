@@ -197,7 +197,9 @@ window (kept in the stack with its other web settings) or put
 - Colours you set yourself are kept in both, as on the desktop: dark text
   you set on a card left at its default colour will be hard to read for a
   visitor in dark.
-- Widgets the engine draws as pictures are drawn in light.
+- Widgets the engine draws as pictures draw themselves. A widget with an
+  `hxtAppearance` property is told the visitor's light or dark and can draw
+  for it; any other is drawn in light.
 
 The server needs Docker and nothing else; the script says how to install it
 if it is missing. Point the domain's DNS at the server first and the
@@ -629,7 +631,8 @@ With the library loaded, the function `isWebApp()` gives the same answer.
 - A session is deleted 30 seconds after its browser has gone.
 - Hovering is not passed on: a script hears nothing as the mouse moves
   over a control, only clicks and drags.
-- Widgets drawn by the engine as pictures are always drawn in light.
+- A widget drawn by the engine as a picture is drawn in light unless it has
+  an `hxtAppearance` property (see "Light and dark").
 - The server engine (`server-community`) accepts connections but never
   delivers the socket messages, so a `-ui` standalone engine is required.
 
