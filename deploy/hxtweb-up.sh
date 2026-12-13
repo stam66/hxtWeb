@@ -135,8 +135,18 @@ if ! docker compose version > /dev/null 2>&1; then
 fi
 
 echo "Building the server image (the first time takes a few minutes)..."
+# The engine comes from the HyperXTalk release named in the Dockerfile. To
+# serve with another (a build that is in no release yet), either put its
+# AppImage beside this script as engine.AppImage, or give its address in
+# ENGINE_URL.
+if [ -f engine.AppImage ]; then
+    cp engine.AppImage image/engine.AppImage
+    ENGINE_URL=engine.AppImage
+    echo "Using the engine in $(pwd)/engine.AppImage"
+fi
 docker build --quiet -t hxtweb-engine \
-    ${UBUNTU_MIRROR:+--build-arg UBUNTU_MIRROR="$UBUNTU_MIRROR"} image > /dev/null
+    ${UBUNTU_MIRROR:+--build-arg UBUNTU_MIRROR="$UBUNTU_MIRROR"} \
+    ${ENGINE_URL:+--build-arg ENGINE_URL="$ENGINE_URL"} image > /dev/null
 
 # Two apps cannot share a web address: the front end would refuse its whole
 # configuration and no change would take effect. Say so before touching

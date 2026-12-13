@@ -24,6 +24,7 @@ app.conf holds "name = value" lines:
    domain        the web address (read by the deploy scripts, not here)
    stack         the stack file, if the folder has more than one
    resize        grip (default), window or none
+   appearance    system (default: each visitor's device), light or dark
    idle          seconds a session is kept after its browser has gone
    max_sessions  how many visitors at once (default 200)
    max_request_mb  the largest event a browser may send, in MB (default 1);
@@ -71,11 +72,13 @@ on startup
          throw "no stack file found in" && tSite
       end if
       -- Widgets are extension modules, and need loading before the stack
-      -- too: the ones shipped with the engine, and any in the app's own
-      -- extensions/ folder (one folder per extension, as the IDE keeps them).
+      -- too: any in the app's own extensions/ folder (one folder per
+      -- extension, as the IDE keeps them), then the ones shipped with the
+      -- engine. The app's come first, so the copy sent with the app is the
+      -- one used when the engine has that extension too.
       put $HXTWEB_EXTENSIONS into tExtensions
       if tExtensions is empty then put "/opt/hxt/extensions" into tExtensions
-      put return & tSite & "/extensions" after tExtensions
+      put tSite & "/extensions" & return before tExtensions
       hxtWebLoadExtensions tExtensions, hxtWebExtensionsIn(tSite & "/" & tStackFile, tExtensions)
       
       -- What the IDE would have provided. These go in before the stack: a
@@ -92,6 +95,7 @@ on startup
       unlock messages
       
       if tConf["resize"] is not empty then hxtWebSetResize tConf["resize"]
+      if tConf["appearance"] is not empty then hxtWebSetAppearance tConf["appearance"]
       if tConf["idle"] is a number then hxtWebSetIdleSeconds tConf["idle"]
       if tConf["max_sessions"] is a number then hxtWebSetMaxSessions tConf["max_sessions"]
       if tConf["max_request_mb"] is a number then hxtWebSetMaxRequestMB tConf["max_request_mb"]

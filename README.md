@@ -79,7 +79,10 @@ server to put it on (`root@203.0.113.5`), and press Deploy. The window:
   the server) and sends them with it;
 - saves the stack, builds the app folder described below, copies it to the
   server over SSH and starts the app, showing progress as it goes;
-- remembers what you typed for each stack.
+- remembers what you typed for each stack. How the app behaves (resizing,
+  visitors at once, largest paste) is kept in the stack itself, in its
+  `cHxtWeb` custom properties, so it travels with the stack; where it goes
+  (server, web address) is kept on this computer.
 
 The window has three cards, with tabs to move between them.
 
@@ -122,6 +125,23 @@ Authentication Agent service remembers keys added with `ssh-add`; on Linux
 the desktop's keyring usually offers to.
 
 **Deploy** sends a stack: choose it, its web address and the server.
+"Save as folder..." stops after the first half: it writes the web app as a
+folder (the stack, its libraries and `app.conf`, with the files a server
+needs to run it) and sends nothing. No server has to be chosen for that.
+
+The two halves can also be called from script, with the window closed:
+
+    start using stack ".../hxtWebDeploy.hyperxtalkscript"
+    put "/path/My App.hyperxtalk" into tSettings["stack"]
+    hxtDeployBuild tSettings, "/path/my-app-web"       -- build only
+    hxtDeployFolder "/path/my-app-web", "root@203.0.113.5"  -- send it
+    put "root@203.0.113.5" into tSettings["server"]
+    hxtDeploy tSettings                                -- or both at once
+
+Each leaves empty in `the result`, or what went wrong. Settings left out
+of the array are taken from the stack's own (`hxtDeployAppSettings` reads
+them, `hxtDeploySetAppSettings` sets them), and with no web address the
+app answers at its name followed by `.localhost`.
 
 The window is built by its own code the first time it opens in the IDE,
 which is where the dashboard's data grid comes from.
@@ -152,6 +172,29 @@ when the stack uses them. Other `app.conf` settings, all optional: `stack`
 at once, default 200; the rest see a "busy" page) and `max_request_mb` (the
 largest paste accepted, default 1).
 
+**Light and dark.** By default the app follows each visitor's own device,
+and changes with it when the device switches (by time of day, say). To have
+it light or dark for everyone, choose that under Appearance in the deploy
+window (kept in the stack with its other web settings) or put
+`appearance = light` or `appearance = dark` in `app.conf`; the page and
+`the webAppearance` then use that instead of the visitor's.
+
+- Colours the stack leaves to the system (the card, plain fields and lists,
+  text) are drawn by the browser in the visitor's light or dark.
+- Colours set by script cannot be guessed by the browser, so the script is
+  told. `the webAppearance of this stack` is `light` or `dark` for that
+  visitor, set before `preOpenStack`, and `systemAppearanceChanged` is sent
+  to the card when the stack opens and whenever the visitor's device
+  switches. On the desktop the property is empty, so a handler can read:
+  `if the webAppearance of this stack is empty then` use
+  `the systemAppearance`. The date field and calendar do this themselves.
+- `the systemAppearance` itself is always `light` on a server, which has no
+  desktop, so a script that reads only that stays light.
+- Colours you set yourself are kept in both, as on the desktop: dark text
+  you set on a card left at its default colour will be hard to read for a
+  visitor in dark.
+- Widgets the engine draws as pictures are drawn in light.
+
 The server needs Docker and nothing else; the script says how to install it
 if it is missing. Point the domain's DNS at the server first and the
 certificate is obtained by itself. Deploying again replaces the app and
@@ -176,6 +219,13 @@ On the server, `sh hxtweb/hxtweb-up.sh list` shows what is deployed,
 `sh hxtweb/hxtweb-up.sh log NAME` an app's last lines of output, and
 `sh hxtweb/hxtweb-up.sh remove NAME` deletes an app and stops serving it. `stop NAME`,
 `start NAME` and `restart NAME` do what they say.
+
+**Serving with another engine.** The server builds its image around the
+HyperXTalk release named in `deploy/image/Dockerfile`. To serve with a
+different Linux x86-64 engine (a build that is in no release yet), put its
+AppImage on the server as `~/hxtweb/engine.AppImage`, or give its address
+in `ENGINE_URL` when running `hxtweb-up.sh`; the next deploy rebuilds the
+image with it. Delete the file to go back to the release.
 
 **Databases and saved files.** The database library (SQLite, MySQL,
 PostgreSQL), revxml and revzip are loaded for every app. An app's own
@@ -210,9 +260,9 @@ droplet, with an `sslip.io` address for the certificate).
 | Data grid, form style | the row controls the data grid lays out itself; its scrollbar and the mouse wheel scroll it | whatever the row controls handle |
 | Scrollbar, scale | slider | `scrollbarDrag` |
 | Progress scrollbar | progress bar | none |
-| Rectangle, round rectangle, oval | box | none |
-| Line, polygon, curve, regular polygon | drawn from its points | none |
-| Image, filled shape | image, shape | `mouseDown`, `mouseUp` |
+| Rectangle, round rectangle, oval | box with its corners, and its label if it shows one | none unless filled |
+| Line, polygon, curve, regular polygon | drawn from its points | none unless filled |
+| Image, filled shape | image, shape | a click where it was made (`mouseMove`, `mouseDown`, `mouseUp`); a drag when the mouse is let go |
 | Group | clips its contents | none |
 | Icon widget (SVG path) | the same path, drawn as SVG in its colour | `mouseDown`, `mouseUp` |
 | Segmented control widget | a row of buttons, the chosen ones highlighted | `hiliteChanged` |
@@ -229,6 +279,24 @@ droplet, with an `sslip.io` address for the certificate).
 
 Only colours the stack's author set are sent. Colours that come from the
 server's own system theme (dark mode, for one) are left out.
+
+**Controls built by script.** A control made of shapes and fields whose
+script works out what was clicked from where the mouse is (the Date Picker
+and Splitter that come with HyperXTalk are two) is drawn shape by shape and
+clicked by the engine at the place the browser was clicked, so its script
+runs as on the desktop. A drag is passed on when the mouse is let go, as one
+`mouseDown`, `mouseMove`, `mouseUp`: until then the shape follows the mouse
+in the browser. Dragging needs an engine that can drag with no window and
+answers `the mouseLoc` with the place (later than 0.9.15); on an older one
+clicks still work, for a script that takes the place from `mouseMove`.
+Hovering is not passed on.
+
+**Script libraries.** The script libraries that come as extensions (a
+folder with a manifest and a script-only stack) are loaded when the stack
+names one, as a control with the library as its behaviour does, or calls
+one of its commands. The server's engine has the ones the IDE comes with;
+the deploy window also sends the ones the stack uses, so a newer library or
+one of your own reaches a server that lacks it.
 
 Editing a cell in a table-style data grid is not supported; curves are
 drawn with straight segments. Menu accelerators, mnemonics and tags (`/K`,

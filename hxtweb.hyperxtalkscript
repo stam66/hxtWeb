@@ -20,7 +20,7 @@ constant kIdleSeconds = 30
 constant kMaxSessions = 200
 constant kEventsPerSecond = 40
 constant kMaxBodyBytes = 1000000
-constant kEvents = "mouseUp,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked,hiliteChanged,actionDoubleClick,actionInspect"
+constant kEvents = "mouseUp,drag,closeField,textChanged,returnInField,menuPick,scrollbarDrag,listClick,gridClick,linkClicked,hiliteChanged,actionDoubleClick,actionInspect"
 constant kTreeRows = 2000
 
 local sTemplate      -- short name of the stack that sessions are cloned from
@@ -40,6 +40,7 @@ local sCancelled     -- whether the last web dialog was cancelled
 local sRewrite       -- false turns off translating answer and ask
 local sGridTables    -- false: data grids are drawn from their own controls
 local sResize        -- "grip" (default), "window" or "none"
+local sAppearance    -- "light" or "dark" for every visitor; empty follows each visitor's device
 local sMaxSessions   -- overrides kMaxSessions when set
 local sMaxBody       -- overrides kMaxBodyBytes when set
 local sExtensions    -- [kind]["folder"], ["props"]: extension modules loaded here;
@@ -50,6 +51,7 @@ local sDatabases     -- true once the database library is loaded here
 local sConnections   -- [database connection id] = the session that opened it
 local sVector        -- whether the engine can export a control as SVG, once known
 local sClicks        -- false once the engine has refused a click with no window
+local sMouse         -- whether a script run by a click finds the mouse there, once known
 
 ------------------------------------------------------------------------
 -- Public
@@ -336,7 +338,9 @@ private command serveImage pSocket, pParams
 end serveImage
 
 private function pageHTML
-   local tTitle, tKind, tScripts
+   local tTitle, tKind, tScripts, tLook
+   -- an appearance chosen for the app, for the page's own colours
+   if sAppearance is not empty then put " data-hxt-appearance=" & quote & sAppearance & quote into tLook
    put the title of stack sTemplate into tTitle
    if tTitle is empty then put sTemplate into tTitle
    replace "&" with "&amp;" in tTitle
@@ -347,7 +351,7 @@ private function pageHTML
          put "<script src=" & quote & "/widget/" & tKind & ".js" & quote & "></script>" after tScripts
       end if
    end repeat
-   return "<!doctype html><html><head><meta charset=" & quote & "utf-8" & quote & ">" & \
+   return "<!doctype html><html" & tLook & "><head><meta charset=" & quote & "utf-8" & quote & ">" & \
          "<meta name=" & quote & "viewport" & quote & " content=" & quote & "width=device-width, initial-scale=1" & quote & ">" & \
          "<title>" & tTitle & "</title></head><body>" & \
          "<div id=" & quote & "hxt-stage" & quote & "></div>" & \
@@ -371,10 +375,17 @@ private function newSessionStack
    return tName
 end newSessionStack
 
-private function newSession
+private function newSession pAppearance
    local tID
    put uuid() into tID
    put newSessionStack() into sSessions[tID]["stack"]
+   -- Whether the visitor's browser is in light or dark, for scripts that
+   -- follow it:  if the webAppearance of this stack is "dark" then ...
+   -- It is set before the stack's opening messages, and
+   -- systemAppearanceChanged is sent whenever it changes.
+   if sAppearance is not empty then put sAppearance into pAppearance
+   if pAppearance is not "dark" then put "light" into pAppearance
+   set the webAppearance of stack sSessions[tID]["stack"] to pAppearance
    put tID into sStackSessions[sSessions[tID]["stack"]]
    put the seconds into sSessions[tID]["seen"]
    openSession tID
@@ -410,6 +421,17 @@ private command openSession pID
       end try
       if sSessions[pID] is not an array then exit openSession
    end repeat
+   -- The stack was saved with the colours of the desktop it was made on.
+   -- Controls that follow the appearance (the date field and calendar, an
+   -- app's own handler) are told to look again, now that the webAppearance
+   -- says what this visitor's browser is in.
+   set the defaultStack to sSessions[pID]["stack"]
+   try
+      dispatch "systemAppearanceChanged" to tCard
+   catch tError
+      write "hxtWeb: systemAppearanceChanged failed in session" && pID & return & tError & return to stderr
+   end try
+   if sSessions[pID] is not an array then exit openSession
    claimConnections pID, tConnections
    drawGrids sSessions[pID]["stack"]
    put false into sSessions[pID]["busy"]
@@ -533,7 +555,7 @@ private command openStream pSocket, pParams
          sendResponse pSocket, "503 Service Unavailable", "text/plain", "busy"
          exit openStream
       end if
-      put newSession() into tID
+      put newSession(pParams["a"]) into tID
    else if sSessions[tID] is not an array then
       -- a browser coming back after its session has been retired
       sendResponse pSocket, "410 Gone", "text/plain", "no such session"
@@ -780,6 +802,28 @@ private command handleEvent pSocket, pParams
       exit handleEvent
    end if
    
+   if pParams["msg"] is "appearance" then
+      -- the visitor's device went from light to dark or back
+      if sAppearance is empty and pParams["a"] is among the items of "light,dark" \
+            and pParams["a"] is not the webAppearance of stack tStack then
+         set the webAppearance of stack tStack to pParams["a"]
+         set the defaultStack to tStack
+         put true into sSessions[tID]["busy"]
+         try
+            dispatch "systemAppearanceChanged" to this card of stack tStack
+         catch tError
+            write "hxtWeb: systemAppearanceChanged failed in session" && tID & return & tError & return to stderr
+         end try
+         if sSessions[tID] is an array then
+            put false into sSessions[tID]["busy"]
+            flushSession tID
+         end if
+         watchPending
+      end if
+      sendResponse pSocket, "204 No Content", "text/plain", empty
+      exit handleEvent
+   end if
+   
    if pParams["msg"] is "resize" then
       -- the browser window, or the stack's corner, was dragged to a new size
       resizeSession tID, pParams["w"], pParams["h"]
@@ -907,10 +951,13 @@ private command handleEvent pSocket, pParams
                   -- the widget tells its script what happened itself, a
                   -- moment later; what changes then is looked for then
                   put true into sDirty[tID]
-               else
+               else if not pointClick(tID, tControl, tRef, pParams["c_" & tControl]) then
                   dispatch "mouseDown" to tRef with 1
                   dispatch "mouseUp" to tRef with 1
                end if
+               break
+            case "drag"
+               pointDrag tRef, pParams["d_" & tControl]
                break
             case "menuPick"
                dispatch "menuPick" to tRef with pParams["m_" & tControl]
@@ -1094,14 +1141,50 @@ function hxtWebExtensionsIn pStackFile, pFolders
    repeat for each line tFolder in pFolders
       if there is not a folder tFolder then next repeat
       repeat for each line tKind in foldersIn(tFolder)
-         if char 1 of tKind is "." then next repeat
-         if there is not a file (tFolder & "/" & tKind & "/module.lcm") then next repeat
-         if tData contains tKind and tKind is not among the lines of tFound then put tKind & return after tFound
+         if char 1 of tKind is "." or tKind is among the lines of tFound then next repeat
+         if there is a file (tFolder & "/" & tKind & "/module.lcm") then
+            if tData contains tKind then
+               put tKind & return after tFound
+            end if
+         else if scriptLibraryIn(tFolder & "/" & tKind) is not empty then
+            if hxtWebUsesLibrary(tData, tKind, scriptLibraryIn(tFolder & "/" & tKind)) then
+               put tKind & return after tFound
+            end if
+         end if
       end repeat
    end repeat
    delete the last char of tFound
    return tFound
 end hxtWebExtensionsIn
+
+-- An extension can be a script library instead of a compiled module: a
+-- folder with a manifest and one script-only stack (the date picker, the
+-- splitter). This is that stack's file, or empty.
+private function scriptLibraryIn pFolder
+   local tFile
+   if there is not a file (pFolder & "/manifest.xml") then return empty
+   repeat for each line tFile in filesIn(pFolder)
+      if tFile ends with ".livecodescript" or tFile ends with ".hyperxtalkscript" then return pFolder & "/" & tFile
+   end repeat
+   return empty
+end scriptLibraryIn
+
+-- Does a stack file (its contents, in pData) use a script library? It does
+-- if it names it, as a control with the library as its behaviour does, or
+-- if one of the library's commands or functions is called in it.
+function hxtWebUsesLibrary pData, pKind, pFile
+   local tLine, tName
+   if pData contains pKind then return true
+   repeat for each line tLine in url ("file:" & pFile)
+      if word 1 of tLine is not among the items of "command,function" then next repeat
+      put word 2 of tLine into tName
+      -- only a name nothing else would have: an ordinary word ("distance")
+      -- turns up in any stack, as a property of something
+      if the number of chars in tName < 8 or not matchText(tName, "^[a-z_]+[A-Z0-9]") then next repeat
+      if pData contains tName then return true
+   end repeat
+   return false
+end hxtWebUsesLibrary
 
 -- Loads the engine's externals found in a folder: the database library
 -- (revdb, with its drivers in "Database Drivers" beside it), revxml and
@@ -1152,12 +1235,22 @@ command hxtWebLoadExtensions pFolders, pKinds
 end hxtWebLoadExtensions
 
 private command loadExtension pKind, pFolders
-   local tFolder, tHome, tLine, tModule, tResources
+   local tFolder, tHome, tLine, tModule, tResources, tScript, tName
    if sExtensions[pKind] is an array then exit loadExtension
    repeat for each line tFolder in pFolders
       if there is a file (tFolder & "/" & pKind & "/module.lcm") then
          put tFolder & "/" & pKind into tHome
          exit repeat
+      end if
+      put scriptLibraryIn(tFolder & "/" & pKind) into tScript
+      if tScript is not empty then
+         -- a script library: in memory, and told so as the IDE tells it
+         put tFolder & "/" & pKind into sExtensions[pKind]["folder"]
+         lock messages
+         put the short name of stack tScript into tName
+         unlock messages
+         dispatch "extensionInitialize" to stack tName
+         exit loadExtension
       end if
    end repeat
    -- modules built into the engine (com.livecode.canvas...) have no folder
@@ -1317,6 +1410,15 @@ private function jsonValue pValue
    return "{" & char 2 to -1 of tJSON & "}"
 end jsonValue
 
+private function filesIn pFolder
+   local tWas, tList
+   put the defaultFolder into tWas
+   set the defaultFolder to pFolder
+   put the files into tList
+   set the defaultFolder to tWas
+   return tList
+end filesIn
+
 private function foldersIn pFolder
    local tWas, tList
    put the defaultFolder into tWas
@@ -1342,6 +1444,16 @@ end hxtWebSetMaxRequestMB
 --   "none"    it stays at its own size
 -- Either way the stack is sent resizeStack, as on the desktop, and a stack
 -- whose resizable property is false is never resized.
+-- The app's appearance: "light" or "dark" for every visitor, or "system"
+-- (the default) to follow each visitor's own device.
+command hxtWebSetAppearance pMode
+   if pMode is among the items of "light,dark" then
+      put pMode into sAppearance
+   else
+      put empty into sAppearance
+   end if
+end hxtWebSetAppearance
+
 command hxtWebSetResize pMode
    put pMode into sResize
 end hxtWebSetResize
@@ -1697,7 +1809,21 @@ private function takeSnapshot pStack
             put the opaque of tRef into tProps["opaque"]
             put ownColor(tRef, "foregroundColor", tColors) into tProps["color"]
             put ownColor(tRef, "backgroundColor", tColors) into tProps["bg"]
-            if tProps["style"] is not among the items of "rectangle,roundrect,oval" then
+            put the blendLevel of tRef into tProps["blend"]
+            if tProps["style"] is "roundrect" then put the roundRadius of tRef into tProps["radius"]
+            -- a shape can show its name or label, in its line colour
+            put empty into tProps["label"]
+            if the showName of tRef then
+               put the label of tRef into tProps["label"]
+               if tProps["label"] is empty then put the short name of tRef into tProps["label"]
+               put the effective textSize of tRef into tProps["size"]
+               -- (the effective style of a shape comes back plain whatever its own is)
+               put the textStyle of tRef into tProps["textstyle"]
+               if tProps["textstyle"] is empty then put the effective textStyle of tRef into tProps["textstyle"]
+               put the textFont of tRef into tProps["font"]
+            end if
+            -- "text" is what the engine calls a rectangle that shows only its label
+            if tProps["style"] is not among the items of "rectangle,roundrect,oval,text" then
                try
                   put the effective points of tRef into tProps["points"]
                end try
@@ -1926,6 +2052,69 @@ private function widgetClick pID, pControl, pRef, pWhere
    end try
    return true
 end widgetClick
+
+-- A click on a shape, a picture or a locked field, at the place it was
+-- made: a control built from these by script (a calendar of shapes, say)
+-- works out what was clicked from where the mouse is. The engine does the
+-- click, so the control that gets it and the messages it gets (mouseMove,
+-- mouseDown, mouseUp) are the desktop's. True when the click was made.
+private function pointClick pID, pControl, pRef, pWhere
+   local tX, tY, tRect, tKind
+   if not matchText(pWhere, "^([0-9]+),([0-9]+)$", tX, tY) then return false
+   put sSessions[pID]["snap"]["c"][pControl]["kind"] into tKind
+   if tKind is not among the items of "graphic,image,field" then return false
+   put the rect of pRef into tRect
+   add item 1 of tRect to tX
+   add item 2 of tRect to tY
+   if mouseFollows() then
+      click at tX,tY
+      return true
+   end if
+   -- the next best thing: the control is told where the mouse is first
+   dispatch "mouseMove" to pRef with tX, tY
+   return false
+end pointClick
+
+-- A drag that began on a shape or a picture, from one point of the card to
+-- another: mouseDown at the first, mouseMove to the second, mouseUp there.
+private command pointDrag pRef, pPoints
+   local tX1, tY1, tX2, tY2, tSpeed, tError
+   if not matchText(pPoints, "^(-?[0-9]+),(-?[0-9]+),(-?[0-9]+),(-?[0-9]+)$", tX1, tY1, tX2, tY2) then exit pointDrag
+   -- a script that drags reads where the mouse is: no use without that
+   if not mouseFollows() then exit pointDrag
+   put the dragSpeed into tSpeed
+   -- 0 is "at once": no time is spent drawing the drag for nobody
+   set the dragSpeed to 0
+   try
+      drag from tX1,tY1 to tX2,tY2
+   catch tError
+      write "hxtWeb: script error in a drag" & return & tError & return to stderr
+   end try
+   set the dragSpeed to tSpeed
+end pointDrag
+
+-- Can this engine click and drag with no window, and does a script run by
+-- that find the mouse where the click was? Older engines refuse the click,
+-- or answer 0,0 for the mouseLoc, which sends a control that follows the
+-- mouse round in circles. Found out once, by clicking in a stack of our own.
+private function mouseFollows
+   local tWas, tError
+   if sMouse is not empty then return sMouse
+   put false into sMouse
+   put the defaultStack into tWas
+   try
+      create invisible stack "hxtWebMouseProbe"
+      set the script of stack "hxtWebMouseProbe" to "on mouseDown" & return & "set the cAt of me to the mouseLoc" & return & "end mouseDown"
+      go invisible stack "hxtWebMouseProbe"
+      set the defaultStack to "hxtWebMouseProbe"
+      click at 7,9
+      put (the cAt of stack "hxtWebMouseProbe" is "7,9") into sMouse
+   catch tError
+   end try
+   set the defaultStack to tWas
+   if there is a stack "hxtWebMouseProbe" then delete stack "hxtWebMouseProbe"
+   return sMouse
+end mouseFollows
 
 -- The rows a tree view is showing, one per line: how deep, what it is ("o"
 -- an open branch, "c" a closed one, "l" a value, "L" a value too long to

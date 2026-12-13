@@ -16,22 +16,30 @@
     // The stack sits in the middle of the browser window. Auto margins do
     // the centring, so a stack bigger than the window can still be scrolled
     // to its top-left corner.
+    // Colours the stack leaves to the system follow the visitor's device,
+    // light or dark, as they would follow the desktop's, unless the app
+    // has chosen one (see appearance below).
+    ':root{color-scheme:light;--hxt-page:#f3f3f3;--hxt-card:#ececec;--hxt-edge:#c8c8c8;--hxt-line:#b4b4b4;' +
+      '--hxt-text:#1c1c1e;--hxt-field:#fff;--hxt-head:#ececec;--hxt-link:#06c}' +
+    ':root[data-hxt-look=dark]{color-scheme:dark;--hxt-page:#1b1b1d;--hxt-card:#2a2a2c;--hxt-edge:#48484c;--hxt-line:#5a5a5e;' +
+      '--hxt-text:#f2f2f7;--hxt-field:#1e1e20;--hxt-head:#3a3a3c;--hxt-link:#4da3ff}' +
     'html,body{height:100%}' +
     'body{margin:0;padding:24px;box-sizing:border-box;display:flex;flex-direction:column;' +
-      'background:#f3f3f3;font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
+      'background:var(--hxt-page);color:var(--hxt-text);font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
     'body>p{margin:0 auto 12px}' +
-    '#hxt-stage{margin:auto;flex:none;position:relative;background:#ececec;border:1px solid #c8c8c8;border-radius:6px;overflow:hidden}' +
+    '#hxt-stage{margin:auto;flex:none;position:relative;background:var(--hxt-card);border:1px solid var(--hxt-edge);border-radius:6px;overflow:hidden}' +
     '#hxt-stage .hxt-c{position:absolute;box-sizing:border-box;margin:0;font-family:inherit;font-size:13px}' +
     '#hxt-stage .hxt-group{overflow:hidden;pointer-events:none}' +
     '#hxt-stage .hxt-group>.hxt-c{pointer-events:auto}' +
     '#hxt-stage .hxt-group>.hxt-graphic,#hxt-stage .hxt-group>.hxt-group{pointer-events:none}' +
     '#hxt-stage .hxt-label{padding:4px 6px;white-space:pre-wrap;overflow:hidden}' +
-    '#hxt-stage .hxt-label a{color:#06c;text-decoration:underline;cursor:pointer}' +
+    '#hxt-stage .hxt-label a{color:var(--hxt-link);text-decoration:underline;cursor:pointer}' +
     '#hxt-stage .hxt-check{display:flex;align-items:center;gap:6px}' +
     '#hxt-stage .hxt-check input{margin:0 0 0 2px}' +
     '#hxt-stage .hxt-graphic{pointer-events:none}' +
     '#hxt-stage img.hxt-graphic{pointer-events:auto}' +
     '#hxt-stage svg.hxt-graphic{overflow:visible}' +
+    '#hxt-stage div.hxt-graphic{display:flex;align-items:center;justify-content:center;white-space:pre;cursor:default;user-select:none}' +
     '#hxt-stage .hxt-flat{background:none;border:none}' +
     '#hxt-stage svg.hxt-icon{overflow:visible;cursor:default}' +
     '#hxt-stage img.hxt-picture{cursor:default}' +
@@ -78,12 +86,12 @@
     '#hxt-stage .hxt-switch input:checked+span{background:#34c759}' +
     '#hxt-stage .hxt-switch input:checked+span::after{transform:translateX(calc(var(--hxt-travel,20px)))}' +
     '#hxt-stage textarea{resize:none}' +
-    '#hxt-stage .hxt-list{overflow:auto;background:#fff;border:1px solid #b4b4b4;cursor:default;user-select:none}' +
+    '#hxt-stage .hxt-list{overflow:auto;background:var(--hxt-field);border:1px solid var(--hxt-line);cursor:default;user-select:none}' +
     '#hxt-stage .hxt-list .hxt-row{padding:1px 6px;white-space:pre;min-height:1.2em}' +
     '#hxt-stage .hxt-list .hxt-on{background:var(--hxt-hilite,#2f6fdf) !important;color:#fff}' +
     '#hxt-stage .hxt-list table{border-collapse:collapse;width:100%}' +
-    '#hxt-stage .hxt-list th{position:sticky;top:0;background:#ececec;text-align:left;font-weight:600;' +
-      'padding:2px 6px;border-bottom:1px solid #b4b4b4}' +
+    '#hxt-stage .hxt-list th{position:sticky;top:0;background:var(--hxt-head);text-align:left;font-weight:600;' +
+      'padding:2px 6px;border-bottom:1px solid var(--hxt-line)}' +
     '#hxt-stage .hxt-list table{table-layout:fixed}' +
     '#hxt-stage .hxt-list td{padding:2px 6px;white-space:pre;overflow:hidden;text-overflow:ellipsis}' +
     '#hxt-notice{display:none;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10;' +
@@ -374,7 +382,7 @@
       el = document.createElementNS(SVG, 'svg');
       el.setAttribute('class', 'hxt-graphic');
       entry.svg = true;
-    } else if (c.kind === 'graphic' && ['rectangle', 'roundrect', 'oval'].indexOf(kindStyle) >= 0) {
+    } else if (c.kind === 'graphic' && ['rectangle', 'roundrect', 'oval', 'text'].indexOf(kindStyle) >= 0) {
       el = document.createElement('div');
       el.className = 'hxt-graphic';
     } else if (c.kind === 'image') {
@@ -392,14 +400,72 @@
     if (!entry.input && !entry.own && !entry.picture && !entry.list && c.kind !== 'group' && c.kind !== 'datagrid') {
       el.addEventListener('click', function (event) {
         event.stopPropagation();
+        if (entry.dragged) { entry.dragged = false; return; }
+        // where it was clicked goes too: a control made of shapes by script
+        // tells what was meant from that
+        var at = within(entry, event);
+        dirty['c_' + c.id] = at[0] + ',' + at[1];
         send(c.id, 'mouseUp');
       });
+      if (c.kind === 'graphic' || c.kind === 'image') draggable(entry);
     }
     return entry;
   }
 
   // Controls inside a group are children of the group's element, so the
   // group clips them; their position is relative to the group's corner.
+  // Where in a control the mouse is, in the stack's pixels.
+  function within(entry, event) {
+    var box = entry.el.getBoundingClientRect();
+    var x = Math.round((event.clientX - box.left) * (entry.rect[2] - entry.rect[0]) / (box.width || 1));
+    var y = Math.round((event.clientY - box.top) * (entry.rect[3] - entry.rect[1]) / (box.height || 1));
+    return [Math.max(0, x), Math.max(0, y)];
+  }
+
+  // A shape or a picture can be dragged: a divider between two panes, say.
+  // The stack's script is what moves things, and it hears of the drag when
+  // the mouse is let go: until then the control just follows the mouse, a
+  // tall one sideways and a wide one up and down.
+  function draggable(entry) {
+    var el = entry.el;
+    var from = null;
+    el.addEventListener('pointerdown', function (event) {
+      if (event.button !== 0) return;
+      var at = within(entry, event);
+      from = { x: event.clientX, y: event.clientY, cx: entry.rect[0] + at[0], cy: entry.rect[1] + at[1], moved: false };
+      try { el.setPointerCapture(event.pointerId); } catch (error) {}
+    });
+    el.addEventListener('pointermove', function (event) {
+      if (!from) return;
+      var dx = event.clientX - from.x;
+      var dy = event.clientY - from.y;
+      if (!from.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      from.moved = true;
+      var wide = entry.rect[2] - entry.rect[0];
+      var high = entry.rect[3] - entry.rect[1];
+      if (high >= 3 * wide) dy = 0;
+      if (wide >= 3 * high) dx = 0;
+      el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    });
+    function done(event) {
+      if (!from) return;
+      var was = from;
+      from = null;
+      if (!was.moved) return;
+      entry.dragged = true;   // the click that follows is not one
+      setTimeout(function () { entry.dragged = false; }, 0);
+      if (event.type === 'pointerup') {
+        dirty['d_' + entry.id] = was.cx + ',' + was.cy + ',' +
+          Math.round(was.cx + event.clientX - was.x) + ',' + Math.round(was.cy + event.clientY - was.y);
+        send(entry.id, 'drag');
+      }
+      // back to where the stack has it, once the stack has had its say
+      queue = queue.then(function () { el.style.transform = ''; });
+    }
+    el.addEventListener('pointerup', done);
+    el.addEventListener('pointercancel', done);
+  }
+
   function place(id) {
     var entry = controls[id];
     var r = entry.rect;
@@ -1250,16 +1316,27 @@
       if (c.border !== undefined) el.style.border = c.border === 'true' ? '1px solid #b4b4b4' : '';
     }
     if (entry.kind === 'field' && entry.input) {
-      if (c.bg !== undefined) el.style.background = colour(c.bg);
+      // a field with no fill and no border is a place to type on top of
+      // whatever is under it (a frame its stack draws itself, a hint)
+      if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
+      if (c.bg !== undefined) entry.bg = c.bg;
+      if (c.opaque !== undefined || c.bg !== undefined) {
+        el.style.background = entry.opaque ? colour(entry.bg) : 'transparent';
+      }
+      if (c.border !== undefined) {
+        el.style.border = c.border === 'true' ? '' : 'none';
+        el.style.outline = c.border === 'true' ? '' : 'none';
+        el.style.padding = c.border === 'true' ? '' : '0 6px';
+      }
     }
     if (entry.kind === 'field' && !entry.input && !entry.list) {
       if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
       if (c.bg !== undefined) entry.bg = c.bg;
       if (c.opaque !== undefined || c.bg !== undefined) {
-        el.style.background = entry.opaque ? (colour(entry.bg) || '#fff') : '';
+        el.style.background = entry.opaque ? (colour(entry.bg) || 'var(--hxt-field)') : '';
       }
       if (c.border !== undefined) {
-        el.style.border = c.border === 'true' ? '1px solid #b4b4b4' : '';
+        el.style.border = c.border === 'true' ? '1px solid var(--hxt-line)' : '';
       }
       if (c.scroll !== undefined) el.style.overflow = c.scroll === 'true' ? 'auto' : '';
     }
@@ -1269,6 +1346,10 @@
       if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
       if (c.bg !== undefined) entry.bg = c.bg;
       if (c.points !== undefined) entry.points = c.points;
+      if (c.radius !== undefined) entry.radius = Number(c.radius);
+      if (c.blend !== undefined) el.style.opacity = Number(c.blend) > 0 ? String(1 - Number(c.blend) / 100) : '';
+      if (c.label !== undefined && !entry.svg) el.textContent = c.label;
+      if (c.color !== undefined && !entry.svg) el.style.color = colour(entry.color) || '';
       // an unfilled shape lets clicks through to whatever is under it
       el.style.pointerEvents = entry.opaque ? 'auto' : '';
       if (entry.svg) {
@@ -1277,7 +1358,7 @@
         el.style.border = entry.line > 0 ? entry.line + 'px solid ' + (colour(entry.color) || '#000') : '';
         el.style.background = entry.opaque ? (colour(entry.bg) || '#fff') : '';
         el.style.borderRadius =
-          entry.style === 'oval' ? '50%' : entry.style === 'roundrect' ? '8px' : '';
+          entry.style === 'oval' ? '50%' : entry.style === 'roundrect' ? ((entry.radius || 15) / 2) + 'px' : '';
       }
     }
   }
@@ -1472,8 +1553,29 @@
   var stream = null;
   var failures = 0;
 
+  // Light or dark: what the app has chosen for everyone, else what the
+  // visitor's device has now. The server is told when the device changes
+  // (many switch with the time of day), so scripts that follow the
+  // appearance can draw again.
+  var chosen = document.documentElement.getAttribute('data-hxt-appearance');
+  var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function appearance() {
+    if (chosen === 'light' || chosen === 'dark') return chosen;
+    return darkQuery && darkQuery.matches ? 'dark' : 'light';
+  }
+  document.documentElement.setAttribute('data-hxt-look', appearance());
+  if (darkQuery && darkQuery.addEventListener) {
+    darkQuery.addEventListener('change', function () {
+      document.documentElement.setAttribute('data-hxt-look', appearance());
+      if (!session || chosen) return;
+      var body = new URLSearchParams({ s: session, msg: 'appearance', a: appearance() });
+      queue = queue.then(function () { return post(body); }).catch(function () {});
+    });
+  }
+
   function connect() {
-    stream = new EventSource('/events' + (session ? '?s=' + encodeURIComponent(session) : ''));
+    // a new session is told whether this device is in light or dark
+    stream = new EventSource('/events' + (session ? '?s=' + encodeURIComponent(session) : '?a=' + appearance()));
     stream.onopen = function () { failures = 0; };
     stream.onerror = function () {
       stream.close();

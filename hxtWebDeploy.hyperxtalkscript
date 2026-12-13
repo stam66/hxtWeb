@@ -8,10 +8,19 @@ opened by itself shows no window in the IDE.) Both must stay in the hxtWeb
 folder, next to hxtweb.hyperxtalkscript, because those files are sent to
 the server.
 
-It does what deploy.sh does, without a terminal:
- - finds the libraries the stack uses among the ones you have loaded;
- - builds the app folder (stack, libs, app.conf) in a temporary place;
- - copies it to the server over SSH and starts the app there.
+It does what deploy.sh does, without a terminal, in two steps that can
+also be used apart:
+ - building: finds the libraries the stack uses among the ones you have
+   loaded and lays out the web app's folder (stack, libs, app.conf, and
+   what the server needs to run it). hxtDeployBuild does only this, for
+   "Save as folder..." and for the IDE's standalone builder;
+ - deploying: copies such a folder to the server over SSH and starts the
+   app there (hxtDeployFolder). hxtDeploy does both.
+
+How the app behaves on the web (resizing, visitors at once, largest
+paste, extra libraries) is kept in the stack itself, in its cHxtWeb
+custom properties, so it travels with the stack. Where it goes (server,
+web address) is kept in this computer's settings.
 
 The server needs Docker; "Check server" offers to install it. Logging in
 uses your SSH key. A key with a passphrase has to be unlocked first, once,
@@ -22,15 +31,17 @@ macOS and Linux only for now: the copy uses tar and ssh through /bin/sh.
 
 -- Raise this when the window's layout changes, so that a saved copy of the
 -- window rebuilds itself the next time it opens.
-constant kWindowVersion = 13
+constant kWindowVersion = 15
 constant kSSH = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
 
 local sBusy        -- a job is running
+local sLibHilites  -- lines of the libs field still to be highlighted (see showLibraries)
 local sPrefs       -- [stack file]["domain" | "server" | "resize" | "max" | "extra"]
 local sStackFile   -- the stack chosen in the window
 local sServer      -- the server chosen in the window: user@host
 local sApps        -- what the dashboard lists: name, address, state per line
 local sListedServer -- the server sApps was read from
+local sSettingsChanged -- a stack's own settings were changed by the last hxtDeploySetAppSettings
 
 ------------------------------------------------------------------------
 -- The window
@@ -45,6 +56,7 @@ constant kLastServerKey = " last server"
 constant kStoppedPageKey = " stopped page"
 -- the "hxtweb-script N" line of deploy/hxtweb-up.sh this window needs
 constant kServerScript = 5
+constant kAppSet = "cHxtWeb"
 
 on preOpenStack
    hxtDeployBuildWindow
@@ -60,7 +72,25 @@ end preOpenStack
 -- The dashboard shows its server's apps without being asked.
 on openCard
    if the short name of this card of me is "Dashboard" then send "hxtDeployAutoRefresh" to me in 10 milliseconds
+   hiliteLibraries
 end openCard
+
+-- A list field only takes its highlights while its card is the one showing.
+-- The libraries are often listed while another card is (the window opens on
+-- the dashboard), so the highlights wait here until the Deploy card opens.
+-- Without them nothing was sent with the stack.
+private command hiliteLibraries
+   if sLibHilites is empty then exit hiliteLibraries
+   if the short name of this card of me is not "Deploy" then exit hiliteLibraries
+   set the hilitedLines of field "libs" of card "Deploy" of me to sLibHilites
+   -- nor do they take while the window is still opening: keep them until they have
+   if the hilitedLines of field "libs" of card "Deploy" of me is sLibHilites then put empty into sLibHilites
+end hiliteLibraries
+
+on openStack
+   hiliteLibraries
+   pass openStack
+end openStack
 
 on hxtDeployAutoRefresh
    if sBusy or sServer is empty then exit hxtDeployAutoRefresh
@@ -200,7 +230,18 @@ private command buildDeployCard
    set the menuMode of button "resize" to "option"
    set the text of button "resize" to "A corner to drag" & return & "Follow the browser window" & return & "Fixed size"
    set the label of button "resize" to "A corner to drag"
-   set the rect of button "resize" to 150,160,380,184
+   set the rect of button "resize" to 150,160,350,184
+
+   create field "label appearance"
+   lookLikeLabel "label appearance"
+   set the rect of field "label appearance" to 362,164,440,186
+   set the text of field "label appearance" to "Appearance"
+   create button "appearance"
+   set the style of button "appearance" to "menu"
+   set the menuMode of button "appearance" to "option"
+   set the text of button "appearance" to "Visitor's device" & return & "Light" & return & "Dark"
+   set the label of button "appearance" to "Visitor's device"
+   set the rect of button "appearance" to 440,160,572,184
 
    makeLabel "Visitors at once", 200
    create field "max"
@@ -235,6 +276,8 @@ private command buildDeployCard
    create button "Add file..."
    set the rect of button "Add file..." to 28,296,138,320
 
+   create button "Save as folder..."
+   set the rect of button "Save as folder..." to 300,376,440,404
    create button "Deploy"
    set the rect of button "Deploy" to 452,376,572,404
    set the default of button "Deploy" to true
@@ -425,9 +468,16 @@ private command chooseStack pFile, pKeepServer
       put sPrefs[pFile]["server"] into sServer
       listServers
    end if
-   if sPrefs[pFile]["max"] is a number then put sPrefs[pFile]["max"] into field "max" of card "Deploy" of me
-   if sPrefs[pFile]["maxmb"] is a number then put sPrefs[pFile]["maxmb"] into field "maxmb" of card "Deploy" of me
-   if sPrefs[pFile]["resize"] is not empty then set the label of button "resize" of card "Deploy" of me to sPrefs[pFile]["resize"]
+   -- how the app behaves is kept in the stack; before that was so, here
+   local tApp
+   put hxtDeployAppSettings(pFile) into tApp
+   if tApp["max"] is not a number then put word 1 of sPrefs[pFile]["max"] into tApp["max"]
+   if tApp["maxmb"] is not a number then put word 1 of sPrefs[pFile]["maxmb"] into tApp["maxmb"]
+   if tApp["resize"] is empty then put resizeSetting(sPrefs[pFile]["resize"]) into tApp["resize"]
+   if tApp["max"] is a number then put tApp["max"] into field "max" of card "Deploy" of me
+   if tApp["maxmb"] is a number then put tApp["maxmb"] into field "maxmb" of card "Deploy" of me
+   set the label of button "resize" of card "Deploy" of me to resizeLabel(tApp["resize"])
+   set the label of button "appearance" of card "Deploy" of me to appearanceLabel(tApp["appearance"])
    showLibraries
 end chooseStack
 
@@ -437,7 +487,9 @@ private command showLibraries
    put tFound into tAll
    -- the stack's own widgets: listed by their folder
    if hxtDeployExtensions(sStackFile) is not empty then put return & hxtDeployExtensions(sStackFile) after tAll
-   repeat for each line tLine in sPrefs[sStackFile]["extra"]
+   local tApp
+   put hxtDeployAppSettings(sStackFile) into tApp
+   repeat for each line tLine in tApp["extra"] & return & sPrefs[sStackFile]["extra"]
       if tLine is not among the lines of tAll and there is a file tLine then put return & tLine after tAll
    end repeat
    filter lines of tAll without empty
@@ -448,7 +500,8 @@ private command showLibraries
       put tCount & comma after tHilites
    end repeat
    delete the last char of tHilites
-   set the hilitedLines of field "libs" of card "Deploy" of me to tHilites
+   put tHilites into sLibHilites
+   hiliteLibraries
 end showLibraries
 
 private function windowSettings
@@ -460,42 +513,116 @@ private function windowSettings
    put sServer into tSettings["server"]
    put word 1 of field "max" of card "Deploy" of me into tSettings["max"]
    put word 1 of field "maxmb" of card "Deploy" of me into tSettings["maxmb"]
-   switch the label of button "resize" of card "Deploy" of me
-      case "Follow the browser window"
-         put "window" into tSettings["resize"]
-         break
-      case "Fixed size"
-         put "none" into tSettings["resize"]
-         break
-      default
-         put "grip" into tSettings["resize"]
-   end switch
+   put resizeSetting(the label of button "resize" of card "Deploy" of me) into tSettings["resize"]
+   put appearanceSetting(the label of button "appearance" of card "Deploy" of me) into tSettings["appearance"]
    put the hilitedText of field "libs" of card "Deploy" of me into tSettings["libs"]
    return tSettings
 end windowSettings
 
+-- Where the app goes is remembered on this computer; how it behaves is
+-- put into the stack, which whoever calls this then saves.
 private command rememberWindow
+   local tApp, tSettings
    if sStackFile is not empty then
       put field "domain" of card "Deploy" of me into sPrefs[sStackFile]["domain"]
       put sServer into sPrefs[sStackFile]["server"]
       put sServer into sPrefs[kLastServerKey]
-      put field "max" of card "Deploy" of me into sPrefs[sStackFile]["max"]
-      put field "maxmb" of card "Deploy" of me into sPrefs[sStackFile]["maxmb"]
-      put the label of button "resize" of card "Deploy" of me into sPrefs[sStackFile]["resize"]
+      put windowSettings() into tSettings
+      put hxtDeployAppSettings(sStackFile) into tApp
+      put tSettings["resize"] into tApp["resize"]
+      put tSettings["appearance"] into tApp["appearance"]
+      put tSettings["max"] into tApp["max"]
+      put tSettings["maxmb"] into tApp["maxmb"]
+      hxtDeploySetAppSettings sStackFile, tApp
    end if
    savePrefs
 end rememberWindow
+
+private function resizeSetting pLabel
+   switch pLabel
+      case "Follow the browser window"
+      case "window"
+         return "window"
+      case "Fixed size"
+      case "none"
+         return "none"
+      case "A corner to drag"
+      case "grip"
+         return "grip"
+   end switch
+   return empty
+end resizeSetting
+
+-- "system" follows each visitor's own device
+private function appearanceSetting pLabel
+   if pLabel is among the items of "Light,Dark" then return toLower(pLabel)
+   return "system"
+end appearanceSetting
+
+private function appearanceLabel pSetting
+   if pSetting is "light" then return "Light"
+   if pSetting is "dark" then return "Dark"
+   return "Visitor's device"
+end appearanceLabel
+
+private function resizeLabel pSetting
+   switch pSetting
+      case "window"
+         return "Follow the browser window"
+      case "none"
+         return "Fixed size"
+   end switch
+   return "A corner to drag"
+end resizeLabel
+
+-- Saves the chosen stack, so that what is built is what is on screen and
+-- the settings just put into it are kept.
+private command saveChosenStack
+   local tStack
+   repeat for each line tStack in the openStacks
+      if the effective filename of stack tStack is sStackFile and the mainStack of stack tStack is tStack then
+         save stack tStack
+         exit saveChosenStack
+      end if
+   end repeat
+   -- not open in the IDE: saved only if its settings were changed here
+   if sStackFile is not empty and there is a file sStackFile and sSettingsChanged is true then
+      lock messages
+      save stack sStackFile
+      unlock messages
+   end if
+end saveChosenStack
+
+-- "Save as folder...": the web app as a folder, to keep or to put on a
+-- server by other means.
+private command buildFromWindow
+   local tSettings, tFolder, tName
+   put windowSettings() into tSettings
+   answer folder "Save the web app's folder inside:"
+   if it is empty then exit buildFromWindow
+   put it into tFolder
+   put appName(sStackFile) & "-web" into tName
+   if there is a folder (tFolder & "/" & tName) then
+      answer "There is already a folder" && quote & tName & quote && "there. Replace its app?" with "Cancel" or "Replace"
+      if it is not "Replace" then exit buildFromWindow
+   end if
+   rememberWindow
+   saveChosenStack
+   clearLog
+   hxtDeployBuild tSettings, tFolder & "/" & tName
+   if the result is empty then
+      showStatus "Saved:" && tFolder & "/" & tName
+   else
+      showStatus the result
+   end if
+end buildFromWindow
 
 private command deployFromWindow
    local tSettings, tStack
    put windowSettings() into tSettings
    -- what is sent is the file on disk, so unsaved work would be left behind
-   repeat for each line tStack in the openStacks
-      if the effective filename of stack tStack is sStackFile and the mainStack of stack tStack is tStack then
-         save stack tStack
-      end if
-   end repeat
    rememberWindow
+   saveChosenStack
    clearLog
    hxtDeploy tSettings
    showOutcome the result, tSettings
@@ -938,6 +1065,9 @@ on mouseUp
       case "Deploy"
          deployFromWindow
          break
+      case "Save as folder..."
+         buildFromWindow
+         break
       case "Check server"
          checkFromWindow
          break
@@ -1022,21 +1152,58 @@ function hxtDeployLibraries pStackFile
    return tFound
 end hxtDeployLibraries
 
--- The stack's own widgets: extensions installed in your Extensions folder
--- (not the ones that come with the IDE, which the server already has) whose
--- name appears in the stack file. Returns their folders, one per line; with
--- several versions installed, the last one listed.
+-- The extensions a stack needs sent with it, as their folders, one per
+-- line. Widgets installed in your Extensions folder whose name appears in
+-- the stack file (not the ones that come with the IDE, which the server's
+-- engine has); with several versions installed, the last one listed. And
+-- the script libraries it uses, yours or the IDE's.
 function hxtDeployExtensions pStackFile
-   local tData, tFolder, tEntry, tKind, tBest, tFound
+   local tData, tFolder, tFolders, tEntry, tKind, tBest, tFound, tScript, tIDE
    if pStackFile is empty or there is not a file pStackFile then return empty
    put url ("binfile:" & pStackFile) into tData
-   put userExtensionsFolder() into tFolder
-   if there is not a folder tFolder then return empty
-   repeat for each line tEntry in foldersIn(tFolder)
-      if there is not a file (tFolder & "/" & tEntry & "/module.lcm") then next repeat
-      put extensionName(tFolder & "/" & tEntry) into tKind
-      if tKind is empty then next repeat
-      if tData contains tKind then put tFolder & "/" & tEntry into tBest[tKind]
+   -- your own come first: a library of yours wins over the IDE's of that name
+   put ideExtensionsFolder() into tIDE
+   put userExtensionsFolder() & return & tIDE into tFolders
+   repeat for each line tFolder in tFolders
+      if tFolder is empty or there is not a folder tFolder then next repeat
+      repeat for each line tEntry in foldersIn(tFolder)
+         if char 1 of tEntry is "." then next repeat
+         put extensionName(tFolder & "/" & tEntry) into tKind
+         if tKind is empty then next repeat
+         if there is a file (tFolder & "/" & tEntry & "/module.lcm") then
+            -- a widget: the server's engine has the ones the IDE came with
+            if tFolder is tIDE then next repeat
+            if tData contains tKind then
+               put tFolder & "/" & tEntry into tBest[tKind]
+            end if
+         else
+            -- a script library (the date picker, the splitter): sent
+            -- whichever it is, for a server whose engine is older than the IDE
+            put scriptLibraryIn(tFolder & "/" & tEntry) into tScript
+            if tScript is empty then next repeat
+            if tBest[tKind] is not empty and not (tBest[tKind] begins with tFolder) then next repeat
+            if usesLibrary(tData, tKind, tScript) then
+               put tFolder & "/" & tEntry into tBest[tKind]
+            end if
+         end if
+      end repeat
+   end repeat
+   -- A script library the IDE has in memory from somewhere else, that the
+   -- stack names (as the behaviour of a control): its folder if it is an
+   -- extension's, else the file by itself.
+   local tStack, tFile
+   repeat for each line tStack in the mainStacks
+      if tBest[tStack] is not empty or the number of chars in tStack < 8 then next repeat
+      if not (tData contains tStack) then next repeat
+      put the effective filename of stack tStack into tFile
+      if tFile is empty or tFile is pStackFile or not the scriptOnly of stack tStack then next repeat
+      set the itemDelimiter to slash
+      if there is a file (item 1 to -2 of tFile & "/manifest.xml") then
+         put item 1 to -2 of tFile into tBest[tStack]
+      else
+         put tFile into tBest[tStack]
+      end if
+      set the itemDelimiter to comma
    end repeat
    repeat for each key tKind in tBest
       put tBest[tKind] & return after tFound
@@ -1044,6 +1211,45 @@ function hxtDeployExtensions pStackFile
    delete the last char of tFound
    return tFound
 end hxtDeployExtensions
+
+-- The script-only stack of an extension that is a script library, or empty.
+private function scriptLibraryIn pFolder
+   local tWas, tFiles, tFile
+   put the defaultFolder into tWas
+   set the defaultFolder to pFolder
+   put the files into tFiles
+   set the defaultFolder to tWas
+   repeat for each line tFile in tFiles
+      if tFile ends with ".livecodescript" or tFile ends with ".hyperxtalkscript" then return pFolder & "/" & tFile
+   end repeat
+   return empty
+end scriptLibraryIn
+
+-- Does a stack file (its contents, in pData) use a script library? It does
+-- if it names it, as a control with the library as its behaviour does, or
+-- if one of the library's commands or functions is called in it.
+private function usesLibrary pData, pKind, pFile
+   local tLine, tName
+   if pData contains pKind then return true
+   repeat for each line tLine in url ("file:" & pFile)
+      if word 1 of tLine is not among the items of "command,function" then next repeat
+      put word 2 of tLine into tName
+      -- only a name nothing else would have: an ordinary word ("distance")
+      -- turns up in any stack, as a property of something
+      if the number of chars in tName < 8 or not matchText(tName, "^[a-z_]+[A-Z0-9]") then next repeat
+      if pData contains tName then return true
+   end repeat
+   return false
+end usesLibrary
+
+-- Where the IDE keeps the extensions it came with.
+private function ideExtensionsFolder
+   local tFolder
+   try
+      put revIDESpecialFolderPath("extensions") into tFolder
+   end try
+   return tFolder
+end ideExtensionsFolder
 
 -- An extension's identifier, from the <name> line of its manifest.
 private function extensionName pFolder
@@ -1106,16 +1312,120 @@ private function ideFolder
 end ideFolder
 
 ------------------------------------------------------------------------
--- Deploying
+-- A stack's own web settings
+--
+-- Kept in the stack's cHxtWeb custom properties: "resize" (grip, window
+-- or none), "appearance" (system, light or dark), "max" (visitors at once), "maxmb" (largest request) and
+-- "extra" (libraries to send that are not found by looking, one path per
+-- line). Empty where nothing has been chosen.
+
+function hxtDeployAppSettings pStackFile
+   local tSettings
+   if pStackFile is empty or there is not a file pStackFile then return empty
+   lock messages
+   try
+      put the customProperties[kAppSet] of stack pStackFile into tSettings
+   end try
+   unlock messages
+   if tSettings is not an array then return empty
+   return tSettings
+end hxtDeployAppSettings
+
+-- Puts them into the stack, which is not saved: that is left to the
+-- caller, as it is for any other change to a stack.
+command hxtDeploySetAppSettings pStackFile, pSettings
+   local tKey, tNew, tOld
+   put false into sSettingsChanged
+   if pStackFile is empty or there is not a file pStackFile then return "Choose a stack that has been saved."
+   repeat for each item tKey in "resize,appearance,max,maxmb,extra"
+      if pSettings[tKey] is not empty then put pSettings[tKey] into tNew[tKey]
+   end repeat
+   put hxtDeployAppSettings(pStackFile) into tOld
+   -- an untouched stack is not marked as changed
+   if arrayEncode(tNew) is arrayEncode(tOld) then return empty
+   if tNew is not an array and tOld is not an array then return empty
+   lock messages
+   set the customProperties[kAppSet] of stack pStackFile to tNew
+   unlock messages
+   put true into sSettingsChanged
+   return empty
+end hxtDeploySetAppSettings
+
+------------------------------------------------------------------------
+-- Building and deploying
 --
 -- pSettings: "stack" (file), "domain", "server" (user@host, or "local" for
 -- this computer), "resize", "max" (visitors), "maxmb" (largest request),
--- "libs" (file paths, one per line).
+-- "libs" (file paths, one per line). A setting left out is taken from the
+-- stack's own (see above), and the libraries are then found by looking.
 -- The result is empty on success, otherwise what went wrong.
 
+-- Lays out the web app in pFolder, as the server keeps it under ~/hxtweb:
+-- hxtweb-up.sh, image/ and apps/NAME/. An app of the same name already in
+-- the folder is replaced; other apps there are left. No server is needed.
+-- With no "domain" the app answers at NAME.localhost.
+command hxtDeployBuild pSettings, pFolder
+   local tProblem, tName
+   put completeSettings(pSettings) into pSettings
+   put buildProblem(pSettings) into tProblem
+   if tProblem is not empty then return tProblem
+   if pFolder is empty then return "Say which folder to build the app in."
+   put appName(pSettings["stack"]) into tName
+   logLine "Preparing" && tName & "..."
+   stageFolder pSettings, tName, pFolder
+   return the result
+end hxtDeployBuild
+
+-- Sends a folder made by hxtDeployBuild to a server and starts pName
+-- there (with no pName, the folder's only app).
+command hxtDeployFolder pFolder, pServer, pName
+   local tJob, tOutput, tApps
+   if there is not a file (pFolder & "/hxtweb-up.sh") or there is not a folder (pFolder & "/apps") then
+      return "That is not a web app's folder:" && pFolder
+   end if
+   if pName is empty then
+      put foldersIn(pFolder & "/apps") into tApps
+      -- "the folders" lists the parent folder too
+      filter lines of tApps without ".*"
+      if the number of lines in tApps is not 1 then return "Say which of the folder's apps to deploy."
+      put line 1 of tApps into pName
+   end if
+   if there is not a folder (pFolder & "/apps/" & pName) then return "The folder has no app called" && pName & "."
+   if serverProblem(pServer) is not empty then return serverProblem(pServer)
+   if pServer is "local" and the platform is "Win32" then
+      return "Deploying to this computer is for Mac and Linux. On Windows, deploy to a server."
+   end if
+
+   if pServer is "local" then
+      put "H=" & quote & "${HXTWEB_HOME:-$HOME/hxtweb}" & quote & return & \
+            "mkdir -p " & quote & "$H/apps" & quote & return & \
+            "rm -rf " & quote & "$H/image" & quote && quote & "$H/apps/" & pName & quote & return & \
+            "cp " & quote & pFolder & "/hxtweb-up.sh" & quote && quote & "$H/" & quote & return & \
+            "cp -R " & quote & pFolder & "/image" & quote && quote & "$H/" & quote & return & \
+            "cp -R " & quote & pFolder & "/apps/" & pName & quote && quote & "$H/apps/" & quote & return & \
+            "sh " & quote & "$H/hxtweb-up.sh" & quote && pName into tJob
+   else
+      put "echo " & quote & "Copying to" && pServer & "..." & quote & return & \
+            tarCommand() && "-C " & quote & pFolder & quote & " -czf - hxtweb-up.sh image apps/" & pName & " | " & sshTo(pServer) && \
+            quote & "mkdir -p hxtweb && rm -rf hxtweb/image hxtweb/apps/" & pName & " && tar -C hxtweb -xzf - && chmod +x hxtweb/hxtweb-up.sh" & quote & return & \
+            sshTo(pServer) && quote & "sh hxtweb/hxtweb-up.sh" && pName & quote into tJob
+   end if
+   put runJob(tJob) into tOutput
+   if tOutput contains "HXTWEB-OK" then return empty
+   return explainFailure(tOutput)
+end hxtDeployFolder
+
+-- A Mac's tar packs each file's Finder details with it, which the server's
+-- tar cannot use and complains about, a line per file.
+private function tarCommand
+   if the platform is "MacOS" then return "COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata"
+   return "tar"
+end tarCommand
+
+-- Both steps: builds in a temporary place and sends that.
 command hxtDeploy pSettings
-   local tProblem, tStage, tName, tJob, tOutput
-   put cleanAddress(pSettings["domain"]) into pSettings["domain"]
+   local tProblem, tStage, tName
+   put completeSettings(pSettings) into pSettings
    put settingsProblem(pSettings) into tProblem
    if tProblem is not empty then return tProblem
    put appName(pSettings["stack"]) into tName
@@ -1123,27 +1433,40 @@ command hxtDeploy pSettings
       return "Deploying to this computer is for Mac and Linux. On Windows, deploy to a server."
    end if
 
-   logLine "Preparing" && tName & "..."
-   put stageFolder(pSettings, tName) into tStage
-   if tStage begins with "error:" then return word 2 to -1 of tStage
-
-   if pSettings["server"] is "local" then
-      put "H=" & quote & "${HXTWEB_HOME:-$HOME/hxtweb}" & quote & return & \
-            "mkdir -p " & quote & "$H/apps" & quote & return & \
-            "rm -rf " & quote & "$H/image" & quote && quote & "$H/apps/" & tName & quote & return & \
-            "cp -R " & quote & tStage & "/." & quote && quote & "$H/" & quote & return & \
-            "sh " & quote & "$H/hxtweb-up.sh" & quote && tName into tJob
-   else
-      put "echo " & quote & "Copying to" && pSettings["server"] & "..." & quote & return & \
-            "tar -C " & quote & tStage & quote & " -czf - . | " & sshTo(pSettings["server"]) && \
-            quote & "mkdir -p hxtweb && rm -rf hxtweb/image hxtweb/apps/" & tName & " && tar -C hxtweb -xzf - && chmod +x hxtweb/hxtweb-up.sh" & quote & return & \
-            sshTo(pSettings["server"]) && quote & "sh hxtweb/hxtweb-up.sh" && tName & quote into tJob
+   put the tempName & "-hxtweb" into tStage
+   hxtDeployBuild pSettings, tStage
+   put the result into tProblem
+   if tProblem is empty then
+      hxtDeployFolder tStage, pSettings["server"], tName
+      put the result into tProblem
    end if
-   put runJob(tJob) into tOutput
    deleteFolder tStage
-   if tOutput contains "HXTWEB-OK" then return empty
-   return explainFailure(tOutput)
+   return tProblem
 end hxtDeploy
+
+-- What the caller left out, from the stack's own settings; libraries, by
+-- looking for the ones the stack uses.
+private function completeSettings pSettings
+   local tApp, tKey, tLine
+   put cleanAddress(pSettings["domain"]) into pSettings["domain"]
+   if pSettings["stack"] is empty or there is not a file pSettings["stack"] then return pSettings
+   put hxtDeployAppSettings(pSettings["stack"]) into tApp
+   repeat for each item tKey in "resize,appearance,max,maxmb"
+      if pSettings[tKey] is empty then put tApp[tKey] into pSettings[tKey]
+   end repeat
+   if "libs" is not among the keys of pSettings then
+      put hxtDeployLibraries(pSettings["stack"]) into pSettings["libs"]
+      if hxtDeployExtensions(pSettings["stack"]) is not empty then
+         put return & hxtDeployExtensions(pSettings["stack"]) after pSettings["libs"]
+      end if
+      repeat for each line tLine in tApp["extra"]
+         if tLine is not among the lines of pSettings["libs"] and there is a file tLine then put return & tLine after pSettings["libs"]
+      end repeat
+      filter lines of pSettings["libs"] without empty
+   end if
+   if pSettings["domain"] is empty then put appName(pSettings["stack"]) & ".localhost" into pSettings["domain"]
+   return pSettings
+end completeSettings
 
 -- Is the server reachable, and does it have Docker?
 -- The result: "ready", "no docker", or what went wrong.
@@ -1321,16 +1644,21 @@ command hxtDeployInstallDocker pServer
 end hxtDeployInstallDocker
 
 private function settingsProblem pSettings
+   if buildProblem(pSettings) is not empty then return buildProblem(pSettings)
+   return serverProblem(pSettings["server"])
+end settingsProblem
+
+-- What stops the app's folder being built; no server comes into it.
+private function buildProblem pSettings
    if pSettings["stack"] is empty or there is not a file pSettings["stack"] then return "Choose a stack that has been saved."
    if not matchText(pSettings["domain"], "^[A-Za-z0-9.-]+$") then
       return "Give the web address the app will have, such as myapp.example.com."
    end if
-   if serverProblem(pSettings["server"]) is not empty then return serverProblem(pSettings["server"])
    if there is not a file (repoFolder() & "/deploy/hxtweb-up.sh") then
       return "This stack has to stay in the hxtWeb folder; it cannot find" && repoFolder() & "/deploy."
    end if
    return empty
-end settingsProblem
+end buildProblem
 
 -- People paste addresses as they see them in a browser. This keeps just
 -- the host name: no http:// or https://, no path, no spaces.
@@ -1362,18 +1690,21 @@ private function appName pStackFile
    return tOut
 end appName
 
--- Lays out, in a temporary folder, exactly what the server keeps under
--- ~/hxtweb: the image's ingredients, the set-up script and the app.
-private function stageFolder pSettings, pName
+-- Lays out, in pStage, exactly what the server keeps under ~/hxtweb: the
+-- image's ingredients, the set-up script and the app. The result is empty,
+-- or what went wrong.
+private command stageFolder pSettings, pName, pStage
    local tStage, tRepo, tApp, tFile, tConf
    put repoFolder() into tRepo
-   put the tempName & "-hxtweb" into tStage
+   put pStage into tStage
    put tStage & "/apps/" & pName into tApp
-   create folder tStage
-   create folder (tStage & "/image")
-   create folder (tStage & "/apps")
+   if there is not a folder tStage then create folder tStage
+   if there is not a folder (tStage & "/image") then create folder (tStage & "/image")
+   if there is not a folder (tStage & "/apps") then create folder (tStage & "/apps")
+   -- an earlier build of this app goes; it may hold libraries no longer used
+   if there is a folder tApp then removeAppFolder tApp
    create folder tApp
-   if there is not a folder tApp then return "error: could not create a temporary folder"
+   if there is not a folder tApp then return "Could not create the folder" && tApp
 
    copyFile tRepo & "/deploy/hxtweb-up.sh", tStage
    copyFile tRepo & "/deploy/image/Dockerfile", tStage & "/image"
@@ -1385,11 +1716,11 @@ private function stageFolder pSettings, pName
    if pSettings["libs"] is not empty then
       create folder (tApp & "/libs")
       repeat for each line tFile in pSettings["libs"]
-         if there is a folder tFile and there is a file (tFile & "/module.lcm") then
-            -- a widget: its whole folder, under the name the stack knows it by
+         if there is a folder tFile and (there is a file (tFile & "/module.lcm") or scriptLibraryIn(tFile) is not empty) then
+            -- a widget or a script library: its whole folder, under the name the stack knows it by
             if there is not a folder (tApp & "/extensions") then create folder (tApp & "/extensions")
             copyFolder tFile, tApp & "/extensions/" & extensionName(tFile)
-            logLine "  with widget" && extensionName(tFile)
+            logLine "  with extension" && extensionName(tFile)
          else if there is a file tFile then
             copyFile tFile, tApp & "/libs"
             logLine "  with library" && tFile
@@ -1398,12 +1729,27 @@ private function stageFolder pSettings, pName
    end if
    put "domain = " & pSettings["domain"] & return into tConf
    if pSettings["resize"] is not empty then put "resize = " & pSettings["resize"] & return after tConf
+   if pSettings["appearance"] is among the items of "light,dark" then put "appearance = " & pSettings["appearance"] & return after tConf
    if pSettings["max"] is a number then put "max_sessions = " & pSettings["max"] & return after tConf
    if pSettings["maxmb"] is a number then put "max_request_mb = " & pSettings["maxmb"] & return after tConf
    -- "binfile": the server wants plain line endings, whatever this computer uses
    put tConf into url ("binfile:" & tApp & "/app.conf")
-   return tStage
+   if there is not a file (tApp & "/app.conf") then return "Could not write to the folder" && tApp
+   return empty
 end stageFolder
+
+-- Removes an app's folder from an earlier build. Only ever a folder that
+-- is an app's: it sits in a folder called apps and holds an app.conf.
+private command removeAppFolder pFolder
+   set the itemDelimiter to slash
+   if item -2 of pFolder is not "apps" or there is not a file (pFolder & "/app.conf") then exit removeAppFolder
+   if the platform is "Win32" then
+      set the hideConsoleWindows to true
+      get shell("rmdir /s /q " & quote & windowsPath(pFolder) & quote)
+   else
+      get shell("rm -rf " & quote & pFolder & quote)
+   end if
+end removeAppFolder
 
 private command copyFile pFile, pFolder
    set the itemDelimiter to slash

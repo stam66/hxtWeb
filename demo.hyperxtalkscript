@@ -89,6 +89,7 @@ on startup
       if $HXTWEB_MAX is not empty then hxtWebSetMaxSessions $HXTWEB_MAX
       if $HXTWEB_MAX_REQUEST_MB is not empty then hxtWebSetMaxRequestMB $HXTWEB_MAX_REQUEST_MB
       if $HXTWEB_RESIZE is not empty then hxtWebSetResize $HXTWEB_RESIZE
+      if $HXTWEB_APPEARANCE is not empty then hxtWebSetAppearance $HXTWEB_APPEARANCE
       -- (empty counts as 0, so an unset variable has to be ruled out first)
       if $HXTWEB_GRIDTABLES is not empty and $HXTWEB_GRIDTABLES is 0 then hxtWebSetGridTables false
       if $HXTWEB_BACKGROUND is not empty then hxtWebSetBackgroundMilliseconds $HXTWEB_BACKGROUND
