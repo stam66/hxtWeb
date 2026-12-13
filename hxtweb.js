@@ -37,6 +37,7 @@
     '#hxt-stage img.hxt-picture{cursor:default}' +
     '#hxt-stage svg.hxt-drawn{overflow:hidden;cursor:default}' +
     '#hxt-stage iframe.hxt-frame{border:0;background:#fff}' +
+    '#hxt-stage .hxt-plugin{overflow:hidden}' +
     '#hxt-stage .hxt-tree{overflow-x:hidden;overflow-y:auto;box-sizing:border-box;cursor:default;user-select:none}' +
     '#hxt-stage .hxt-row{display:flex;white-space:nowrap;position:relative}' +
     '#hxt-stage .hxt-row.hxt-alt::before{content:"";position:absolute;inset:0;background:currentColor;opacity:.1;pointer-events:none}' +
@@ -229,6 +230,36 @@
       el.className = 'hxt-bar hxt-nav';
       entry.own = true;
       entry.bar = 'nav';
+    } else if (c.kind === 'widget' && PLUGINS[kindStyle]) {
+      // a widget that brings its own web version
+      el = document.createElement('div');
+      el.className = 'hxt-plugin';
+      entry.plugin = PLUGINS[kindStyle];
+      entry.own = entry.plugin.click === false;
+      entry.raw = {};
+      entry.json = [];
+      entry.w = {
+        el: el, id: c.id, kind: kindStyle, props: {}, width: 0, height: 0, enabled: true,
+        // a property the visitor changed: it reaches the widget with the
+        // next message sent
+        set: function (name, value) {
+          var key = 'w_' + c.id;
+          var lines = (dirty[key] || '').split('\n').filter(function (line) {
+            return line && line.split('\t')[0] !== name;
+          });
+          lines.push(name + '\t' + encodeURIComponent(String(value)));
+          dirty[key] = lines.join('\n');
+        },
+        // draws it again, after changing w.props to show a click at once
+        redraw: function () {
+          try { entry.plugin.draw(entry.w); } catch (error) { if (window.console) console.error(kindStyle, error); }
+        },
+        send: function (message) {
+          var given = Array.prototype.slice.call(arguments, 1);
+          if (given.length) dirty['a_' + c.id] = given.map(function (value) { return encodeURIComponent(String(value)); }).join('\n');
+          send(c.id, message);
+        }
+      };
     } else if (c.kind === 'widget' && kindStyle === 'com.livecode.widget.browser') {
       // another site, in a frame of its own; it cannot reach this page
       el = document.createElement('iframe');
@@ -838,6 +869,19 @@
     el.scrollTop = keep;
   }
 
+  // Widgets that bring their own web version: a web.js in the widget's
+  // folder, which the server sends after this script. It calls
+  // hxtWeb.widget(kind, { draw: function (w) {...} }).
+  var PLUGINS = {};
+  window.hxtWeb = {
+    widget: function (kind, definition) {
+      if (typeof definition === 'function') definition = { draw: definition };
+      if (definition && typeof definition.draw === 'function') PLUGINS[String(kind).toLowerCase()] = definition;
+    },
+    // "r,g,b" or a colour name, as the engine gives colours, for CSS
+    colour: function (value) { return paint(value); }
+  };
+
   var DRAWN = {
     'com.livecode.widget.linegraph': { keys: ['data', 'colors', 'xlines', 'ylines', 'lines', 'markers', 'mscale',
       'hilited', 'hcolor', 'color', 'size', 'icons'], draw: graph },
@@ -1006,7 +1050,28 @@
       place(c.id);
     }
     if (entry.kind === 'widget') {
-      if (entry.icon) {
+      if (entry.plugin) {
+        var changed = c.rect !== undefined || c.enabled !== undefined;
+        Object.keys(c).forEach(function (key) {
+          if (key.slice(0, 2) === 'p.') { entry.raw[key.slice(2)] = c[key]; changed = true; }
+        });
+        if (c['p:json'] !== undefined) { entry.json = c['p:json'].split(','); changed = true; }
+        if (changed) {
+          var w = entry.w;
+          w.props = {};
+          Object.keys(entry.raw).forEach(function (name) {
+            w.props[name] = entry.raw[name];
+            if (entry.json.indexOf(name) >= 0) {
+              try { w.props[name] = JSON.parse(entry.raw[name]); } catch (error) { w.props[name] = null; }
+            }
+          });
+          w.width = entry.rect[2] - entry.rect[0];
+          w.height = entry.rect[3] - entry.rect[1];
+          if (c.enabled !== undefined) w.enabled = c.enabled === 'true';
+          // a mistake in a widget's script must not stop the page
+          try { entry.plugin.draw(w); } catch (error) { if (window.console) console.error(entry.style, error); }
+        }
+      } else if (entry.icon) {
         ['path', 'color', 'fillrule', 'angle', 'flipped', 'aspect'].forEach(function (key) {
           if (c[key] !== undefined) { entry[key] = c[key]; entry.redraw = true; }
         });
@@ -1444,5 +1509,8 @@
     }
   }
 
-  connect();
+  // Not before the page has been read to its end: the scripts of widgets
+  // that bring a web version come after this one.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', connect);
+  else connect();
 })();

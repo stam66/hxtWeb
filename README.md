@@ -26,6 +26,7 @@ browser script and the library), see [How hxtWeb works](docs/how-it-works.md).
 | `run-linux.sh` | Fetches a Linux engine and runs the demo on a server with no display |
 | `hxtWeb Deploy.hyperxtalk`, `hxtWebDeploy.hyperxtalkscript` | A window in the IDE that deploys a stack without a terminal, and its code |
 | `deploy.sh`, `deploy/` | Puts an app on a server: image, per-app containers, HTTPS front end |
+| `examples/rating/` | A small widget with its own web version, to copy from |
 | `loadtest.js` | Simulates users clicking a button and reports response times (needs Node) |
 
 ## Running
@@ -142,7 +143,7 @@ One command puts an app on a Linux server and starts it, with HTTPS:
   script library is put in use automatically);
 - `extensions/`, only if the stack uses widgets of your own: one folder per
   widget, named by its identifier (`com.example.widget.thing`), holding its
-  `module.lcm` and `manifest.xml`.
+  `module.lcm` and `manifest.xml`, and its `web.js` if it has one.
 
 The data grid library and the geometry manager are supplied automatically
 when the stack uses them. Other `app.conf` settings, all optional: `stack`
@@ -258,6 +259,55 @@ Limits of the widgets drawn in the browser:
   The page is loaded by the visitor's browser, not by the server, and the
   widget's messages and `do ... in widget` do not work.
 - Tile widget: still a picture; its colours cannot be read from script.
+
+**A web version for a widget of your own.** A widget that does not ship
+with the engine is a picture unless its folder holds a `web.js` beside
+`module.lcm`. hxtWeb then sends that script to the browser and lets it
+draw the widget. The deploy tools copy the whole folder, so nothing else
+needs doing. `examples/rating/` is a complete widget to copy from.
+
+Near its top, in comments, `web.js` says what the server has to know:
+
+    // hxtweb properties: rating, starCount, starColor
+    // hxtweb sets: rating
+    // hxtweb messages: ratingChanged
+
+- `properties`: what the drawing needs. They are read after every event
+  and sent when they change. Any property of the control can be named,
+  `foregroundColor` included.
+- `sets`: the properties a visitor's click may change.
+- `messages`: the messages it may send to the widget's script. `mouseUp`
+  needs no mention.
+
+A browser can do nothing to the widget beyond these two lists. The rest of
+the file registers the drawing:
+
+    hxtWeb.widget('com.example.widget.thing', {
+      draw: function (w) { ... }
+    });
+
+`draw` is called when the widget first appears and whenever a property,
+the size or `enabled` changes. It is given:
+
+| | |
+|---|---|
+| `w.el` | the widget's own element, already placed and sized; put anything in it. It is not emptied between calls |
+| `w.props` | the properties, by name, as text. An array arrives as an object, or as a list if its keys are 1 to n |
+| `w.width`, `w.height` | the size in pixels |
+| `w.enabled` | whether the control is enabled |
+| `w.set(name, value)` | records a property the visitor changed; it is set on the server with the next message |
+| `w.send(message, ...)` | sends a message to the widget's script, with up to four parameters |
+| `w.redraw()` | calls `draw` again, after changing `w.props` to show a click at once |
+
+`hxtWeb.colour(value)` turns an engine colour (`r,g,b`, `r,g,b,a` or a
+name) into a CSS one. A click on the widget sends `mouseUp` unless the
+definition has `click: false`.
+
+Setting a property from the browser does not make the widget post its own
+message, since nothing was really clicked on the server: `web.js` sends
+it, as the example does. The script runs in the visitor's page with the
+same freedom as `hxtweb.js`, so use one only from a widget you trust, as
+with the widget itself.
 
 A header bar's script asks `the mouseAction of me` which action was
 clicked. Nothing is really clicked on the server, so scripts are read as
@@ -478,8 +528,6 @@ With the library loaded, the function `isWebApp()` gives the same answer.
 - A proper colour picker. `answer color` currently shows the browser's own
   colour control inside a dialog, which needs a second click to open and
   looks different in every browser.
-- A way for a widget's author to supply its web version, so widgets that
-  do not ship with the engine need not be pictures.
 - Running the deploy window on Windows, and confirming it.
 - A ready-made server image, so a server downloads it and need not build
   it (a few minutes saved on the first deploy).

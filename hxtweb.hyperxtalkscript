@@ -42,7 +42,9 @@ local sGridTables    -- false: data grids are drawn from their own controls
 local sResize        -- "grip" (default), "window" or "none"
 local sMaxSessions   -- overrides kMaxSessions when set
 local sMaxBody       -- overrides kMaxBodyBytes when set
-local sExtensions    -- [kind]["folder"], ["props"]: extension modules loaded here
+local sExtensions    -- [kind]["folder"], ["props"]: extension modules loaded here;
+                     -- ["web"]["file"], ["props"], ["sets"], ["messages"] for one
+                     -- that brings its own web version (a web.js in its folder)
 local sIdleSeconds   -- overrides kIdleSeconds when set
 local sDatabases     -- true once the database library is loaded here
 local sConnections   -- [database connection id] = the session that opened it
@@ -219,6 +221,14 @@ private command routeRequest pSocket, pBody
          serveImage pSocket, parseParameters(tRequest["query"])
          break
       default
+         -- the web version of a widget that brings one: /widget/<its kind>.js
+         if tRequest["path"] begins with "/widget/" and tRequest["path"] ends with ".js" then
+            put char 9 to -4 of tRequest["path"] into tID
+            if sExtensions[tID]["web"]["file"] is not empty then
+               sendResponse pSocket, "200 OK", "text/javascript; charset=utf-8", url ("binfile:" & sExtensions[tID]["web"]["file"])
+               break
+            end if
+         end if
          sendResponse pSocket, "404 Not Found", "text/plain", "not found"
    end switch
 end routeRequest
@@ -310,16 +320,22 @@ private command serveImage pSocket, pParams
 end serveImage
 
 private function pageHTML
-   local tTitle
+   local tTitle, tKind, tScripts
    put the title of stack sTemplate into tTitle
    if tTitle is empty then put sTemplate into tTitle
    replace "&" with "&amp;" in tTitle
    replace "<" with "&lt;" in tTitle
+   -- widgets that bring their own web version: their scripts follow ours
+   repeat for each key tKind in sExtensions
+      if sExtensions[tKind]["web"]["file"] is not empty then
+         put "<script src=" & quote & "/widget/" & tKind & ".js" & quote & "></script>" after tScripts
+      end if
+   end repeat
    return "<!doctype html><html><head><meta charset=" & quote & "utf-8" & quote & ">" & \
          "<meta name=" & quote & "viewport" & quote & " content=" & quote & "width=device-width, initial-scale=1" & quote & ">" & \
          "<title>" & tTitle & "</title></head><body>" & \
          "<div id=" & quote & "hxt-stage" & quote & "></div>" & \
-         "<script src=" & quote & "/hxtweb.js" & quote & "></script></body></html>"
+         "<script src=" & quote & "/hxtweb.js" & quote & "></script>" & tScripts & "</body></html>"
 end pageHTML
 
 ------------------------------------------------------------------------
@@ -830,6 +846,8 @@ private command handleEvent pSocket, pParams
                      treeFold tRef, line 2 of pParams[tKey], false
                      break
                end switch
+            else if sExtensions[sSessions[tID]["snap"]["c"][tControl]["style"]]["web"] is an array then
+               webSet tID, tControl, tRef, pParams[tKey]
             else if sSessions[tID]["snap"]["c"][tControl]["style"] is "com.livecode.widget.headerbar" then
                -- Which action was pressed. On the desktop a script reads
                -- "the mouseAction of" the header bar; that cannot be set, so
@@ -857,7 +875,7 @@ private command handleEvent pSocket, pParams
    end repeat
 
    put pParams["id"] into tControl
-   if pParams["msg"] is among the items of kEvents \
+   if (pParams["msg"] is among the items of kEvents or webMessage(tID, tControl, pParams["msg"])) \
          and sSessions[tID]["snap"]["c"][tControl] is an array \
          and sSessions[tID]["snap"]["c"][tControl]["enabled"] then
       put the long id of control id tControl of stack tStack into tRef
@@ -895,7 +913,11 @@ private command handleEvent pSocket, pParams
                dispatch "selectionChanged" to tRef with the dgHilitedIndexes of tRef, tGridBefore
                break
             default
-               dispatch pParams["msg"] to tRef
+               if pParams["a_" & tControl] is empty then
+                  dispatch pParams["msg"] to tRef
+               else
+                  webDispatch tRef, pParams["msg"], pParams["a_" & tControl]
+               end if
          end switch
       catch tError
          write "hxtWeb: script error in session" && tID & return & tError & return to stderr
@@ -1119,6 +1141,7 @@ private command loadExtension pKind, pFolders
    -- modules built into the engine (com.livecode.canvas...) have no folder
    if tHome is empty then exit loadExtension
    put tHome into sExtensions[pKind]["folder"]
+   if there is a file (tHome & "/web.js") then readWebVersion pKind, tHome & "/web.js"
    set the itemDelimiter to quote
    repeat for each line tLine in url ("file:" & tHome & "/manifest.xml")
       if tLine contains "<requires name=" then
@@ -1140,6 +1163,137 @@ private command loadExtension pKind, pFolders
       write "hxtWeb: could not load" && pKind & ":" && the result & return to stderr
    end if
 end loadExtension
+
+-- A widget can bring its own web version: a web.js beside its module. The
+-- file says, in comment lines near its top, what the server has to know:
+--    // hxtweb properties: startValue, endValue, value
+--    // hxtweb sets: value
+--    // hxtweb messages: valueChanged
+-- the properties its drawing needs, those a visitor may change, and the
+-- messages it may send to the widget's script. Nothing else is read or set
+-- or sent on a browser's say-so.
+private command readWebVersion pKind, pFile
+   local tLine, tWhat, tName, tCount
+   put pFile into sExtensions[pKind]["web"]["file"]
+   repeat for each line tLine in textDecode(url ("binfile:" & pFile), "UTF-8")
+      add 1 to tCount
+      if tCount > 40 then exit repeat
+      if word 1 to 2 of tLine is not "// hxtweb" then next repeat
+      put word 3 of tLine into tWhat
+      if tWhat is not among the items of "properties:,sets:,messages:" then next repeat
+      delete the last char of tWhat
+      if tWhat is "properties" then put "props" into tWhat
+      set the itemDelimiter to comma
+      repeat for each item tName in word 4 to -1 of tLine
+         put word 1 to -1 of tName into tName
+         if tWhat is "props" and not matchText(tName, "^[A-Za-z][A-Za-z0-9]*( [A-Za-z][A-Za-z0-9]*)?$") then next repeat
+         if tWhat is not "props" and not matchText(tName, "^[A-Za-z][A-Za-z0-9_]*$") then next repeat
+         put tName & return after sExtensions[pKind]["web"][tWhat]
+      end repeat
+   end repeat
+   repeat for each item tWhat in "props,sets,messages"
+      delete the last char of sExtensions[pKind]["web"][tWhat]
+   end repeat
+end readWebVersion
+
+-- Whether a message from a browser is one this control's widget declared.
+private function webMessage pID, pControl, pMessage
+   local tKind
+   put sSessions[pID]["snap"]["c"][pControl]["style"] into tKind
+   if tKind is empty or sExtensions[tKind]["web"] is not an array then return false
+   return pMessage is among the lines of sExtensions[tKind]["web"]["messages"]
+end webMessage
+
+-- Sets the properties a visitor changed in a widget's web version: one per
+-- line, a name and its value. Only those the widget declared.
+private command webSet pID, pControl, pRef, pChanges
+   local tKind, tLine, tName, tValue
+   put sSessions[pID]["snap"]["c"][pControl]["style"] into tKind
+   set the itemDelimiter to tab
+   repeat for each line tLine in pChanges
+      put item 1 of tLine into tName
+      if tName is not among the lines of sExtensions[tKind]["web"]["sets"] then next repeat
+      put textDecode(urlDecode(item 2 of tLine), "UTF-8") into tValue
+      try
+         do "set the" && tName && "of pRef to tValue"
+         -- the browser shows it already: no need to send it back
+         put value("the" && tName && "of pRef") into tValue
+         if tValue is not an array and tName is among the lines of sExtensions[tKind]["web"]["props"] then
+            put tValue into sSessions[pID]["snap"]["c"][pControl]["p." & tName]
+         end if
+      end try
+   end repeat
+end webSet
+
+-- Sends a widget's message with the parameters its web version gave, one
+-- per line.
+private command webDispatch pRef, pMessage, pArguments
+   local tLine, tValues, tCount
+   repeat for each line tLine in pArguments
+      add 1 to tCount
+      put textDecode(urlDecode(tLine), "UTF-8") into tValues[tCount]
+   end repeat
+   switch tCount
+      case 1
+         dispatch pMessage to pRef with tValues[1]
+         break
+      case 2
+         dispatch pMessage to pRef with tValues[1], tValues[2]
+         break
+      case 3
+         dispatch pMessage to pRef with tValues[1], tValues[2], tValues[3]
+         break
+      default
+         dispatch pMessage to pRef with tValues[1], tValues[2], tValues[3], tValues[4]
+   end switch
+end webDispatch
+
+-- What a widget's web version draws from: the properties it declared, as
+-- text. An array goes as JSON, and is named so the browser can read it back.
+private command webLook pRef, pKind, @xProps
+   local tName, tValue, tArrays
+   repeat for each line tName in sExtensions[pKind]["web"]["props"]
+      put empty into tValue
+      try
+         put value("the" && tName && "of" && pRef) into tValue
+      end try
+      if tValue is an array then
+         put jsonValue(tValue) into tValue
+         put tName & comma after tArrays
+      end if
+      put tValue into xProps["p." & tName]
+   end repeat
+   put tArrays into xProps["p:json"]
+end webLook
+
+private function jsonValue pValue
+   local tKeys, tSet, tIndex, tCount, tKey, tJSON
+   if pValue is not an array then
+      if matchText(pValue, "^-?(0|[1-9][0-9]*)(\.[0-9]+)?$") then return pValue
+      return jsonString(pValue)
+   end if
+   put the keys of pValue into tKeys
+   put tKeys into tSet
+   split tSet by return as set
+   put the number of lines in tKeys into tCount
+   repeat with tIndex = 1 to tCount
+      if tSet[tIndex] is not true then
+         put 0 into tCount
+         exit repeat
+      end if
+   end repeat
+   if tCount > 0 then
+      -- keys 1 to n: a list
+      repeat with tIndex = 1 to tCount
+         put comma & jsonValue(pValue[tIndex]) after tJSON
+      end repeat
+      return "[" & char 2 to -1 of tJSON & "]"
+   end if
+   repeat for each line tKey in tKeys
+      put comma & jsonString(tKey) & ":" & jsonValue(pValue[tKey]) after tJSON
+   end repeat
+   return "{" & char 2 to -1 of tJSON & "}"
+end jsonValue
 
 private function foldersIn pFolder
    local tWas, tList
@@ -1589,6 +1743,10 @@ private command widgetLook pRef, @xProps, @xColors
    local tKind, tName, tValue, tAll, tError
    put the kind of pRef into tKind
    put tKind into xProps["style"]
+   if sExtensions[tKind]["web"] is an array then
+      webLook pRef, tKind, xProps
+      exit widgetLook
+   end if
    try
       switch tKind
          case "com.livecode.widget.svgpath"

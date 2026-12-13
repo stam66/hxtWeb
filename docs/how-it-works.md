@@ -173,6 +173,8 @@ the server keeps for a short while.
   widget's properties as the widget draws itself on the desktop;
 - tree views: rows that fold and unfold;
 - browser widgets: a frame showing the same address;
+- a widget with a `web.js` in its folder: whatever that script draws (the
+  README's "A web version for a widget of your own" has the details);
 - any other widget: a picture of it made on the server;
 - groups: a box that holds and clips its children.
 

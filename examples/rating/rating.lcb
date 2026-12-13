@@ -1,0 +1,147 @@
+/**
+A row of stars to rate something with. An example of a widget that brings
+its own web version for hxtWeb: see web.js beside this file.
+
+Name: ratingChanged
+
+Summary: Sent when the user clicks a star.
+
+Syntax: ratingChanged <pRating>
+
+Type: message
+*/
+widget com.hyperxtalk.widget.rating
+
+use com.livecode.canvas
+use com.livecode.widget
+use com.livecode.engine
+use com.livecode.math
+
+metadata author is "hxtWeb"
+metadata version is "0.1.0"
+metadata title is "Rating"
+metadata preferredSize is "140,28"
+
+/**
+Syntax: set the rating of <widget> to <pNumber>
+Summary: How many stars are filled.
+*/
+property rating get mRating set setRating
+metadata rating.editor is "com.livecode.pi.integer"
+metadata rating.default is "3"
+
+/**
+Syntax: set the starCount of <widget> to <pNumber>
+Summary: How many stars there are.
+*/
+property starCount get mMaximum set setMaximum
+metadata starCount.editor is "com.livecode.pi.integer"
+metadata starCount.default is "5"
+
+/**
+Syntax: set the starColor of <widget> to <pColor>
+Summary: The colour of a filled star, as "r,g,b".
+*/
+property starColor get mStarColor set setStarColor
+metadata starColor.editor is "com.livecode.pi.color"
+metadata starColor.default is "240,170,0"
+
+private variable mRating as Integer
+private variable mMaximum as Integer
+private variable mStarColor as String
+
+public handler OnCreate()
+	put 3 into mRating
+	put 5 into mMaximum
+	put "240,170,0" into mStarColor
+end handler
+
+public handler OnSave(out rProperties as Array)
+	put the empty array into rProperties
+	put mRating into rProperties["rating"]
+	put mMaximum into rProperties["starCount"]
+	put mStarColor into rProperties["starColor"]
+end handler
+
+public handler OnLoad(in pProperties as Array)
+	put pProperties["rating"] into mRating
+	put pProperties["starCount"] into mMaximum
+	put pProperties["starColor"] into mStarColor
+end handler
+
+public handler setRating(in pRating as Integer)
+	put the maximum of 0 and (the minimum of pRating and mMaximum) into mRating
+	redraw all
+end handler
+
+public handler setMaximum(in pMaximum as Integer)
+	put the maximum of 1 and (the minimum of pMaximum and 20) into mMaximum
+	if mRating > mMaximum then
+		put mMaximum into mRating
+	end if
+	redraw all
+end handler
+
+public handler setStarColor(in pColor as String)
+	put pColor into mStarColor
+	redraw all
+end handler
+
+private handler starPath(in pIndex as Integer) returns Path
+	variable tSize as Number
+	put the minimum of (my width / mMaximum) and my height into tSize
+	variable tPoints as List
+	put [] into tPoints
+	variable tStep as Integer
+	repeat with tStep from 0 up to 9
+		variable tRadius as Number
+		if tStep mod 2 is 0 then
+			put tSize * 0.45 into tRadius
+		else
+			put tSize * 0.19 into tRadius
+		end if
+		variable tAngle as Number
+		put tStep * pi / 5 into tAngle
+		push point [(pIndex - 0.5) * tSize + tRadius * sin(tAngle), my height / 2 - tRadius * cos(tAngle)] onto tPoints
+	end repeat
+	return polygon path with points tPoints
+end handler
+
+public handler OnPaint()
+	variable tColor as List
+	split mStarColor by "," into tColor
+	variable tFilled as Color
+	if the number of elements in tColor is 3 then
+		put color [(element 1 of tColor parsed as number) / 255, (element 2 of tColor parsed as number) / 255, (element 3 of tColor parsed as number) / 255] into tFilled
+	else
+		put color [0.94, 0.67, 0] into tFilled
+	end if
+	variable tIndex as Integer
+	repeat with tIndex from 1 up to mMaximum
+		if tIndex <= mRating then
+			set the paint of this canvas to solid paint with tFilled
+		else
+			set the paint of this canvas to solid paint with color [0.82, 0.82, 0.82]
+		end if
+		fill starPath(tIndex) on this canvas
+	end repeat
+end handler
+
+public handler OnMouseUp()
+	variable tSize as Number
+	put the minimum of (my width / mMaximum) and my height into tSize
+	variable tStar as Integer
+	put (the floor of (the x of the mouse position / tSize)) + 1 into tStar
+	if tStar > mMaximum then
+		return
+	end if
+	-- a click on the only filled star clears it
+	if tStar is 1 and mRating is 1 then
+		put 0 into tStar
+	end if
+	put tStar into mRating
+	redraw all
+	post "ratingChanged" with [mRating]
+end handler
+
+end widget

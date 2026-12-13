@@ -2,3 +2,4 @@
 .DS_Store
 *.log
 *.pid
+examples/*/build/
