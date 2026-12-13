@@ -46,7 +46,10 @@ value:
 5. **Snapshots at a scale on Linux.** `export snapshot ... at size`
    squashes text on Linux, so widget pictures are sharp on a Mac only.
 6. **`click at` without a window.** It is refused headless, which rules out
-   passing a click to a widget's own handling.
+   passing a click to a widget's own handling. (Done on the fork branch
+   `feat/vector-snapshot`, with `drag`, `the mouseLoc` and `the mouse`
+   following the scripted mouse, `export snapshot ... as SVG` and a
+   widget's `redrawCount`. Not yet offered upstream.)
 7. **A notification when an object changes.** hxtWeb compares a snapshot of
    the card after every event. An engine message such as "this control's
    property changed" would replace that comparison, which is most of the
@@ -56,6 +59,12 @@ value:
    standalone engine is used instead. A server engine that did would be
    smaller and need none of item 1.
 
+9. **A forced appearance when headless.** With `-ui`,
+   `the systemAppearance` is always `light` and setting
+   `the preferredAppearance` changes nothing, so a script cannot be asked
+   to draw in dark. hxtWeb passes each visitor's mode in a custom property
+   of their copy of the stack instead, which a library has to look for.
+
 ## What differs from the desktop
 
 - Global variables are shared by every visitor; script locals and custom
@@ -64,3 +73,6 @@ value:
 - A session gets no closing messages; it is deleted 30 seconds after the
   browser goes.
 - One app handles one event at a time.
+- `the systemAppearance` is always `light`; the visitor's light or dark is
+  in `the webAppearance` of their copy of the stack.
+- Hovering is not passed on.

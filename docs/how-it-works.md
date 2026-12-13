@@ -9,7 +9,7 @@ measured limits).
 | Piece | What it is | Where it runs |
 |---|---|---|
 | Your stack | The app, unmodified | Loaded by the engine |
-| The engine | The ordinary HyperXTalk Linux standalone engine, started with `-ui` so it opens no windows | On the server |
+| The engine | The ordinary HyperXTalk Linux standalone engine, started with `-ui` so it opens no windows (see "Which engine") | On the server |
 | `hxtweb.hyperxtalkscript` | An xTalk library: the web server and the go-between | Inside the engine |
 | `hxtweb.js` | A fixed script that draws the page and reports what the visitor does | In the visitor's browser |
 | Docker | Packaging and isolation for the engine | On the server |
@@ -37,7 +37,10 @@ stack writes HTML.
 4. `hxtweb.js` turns each control into a page element.
 5. When the visitor clicks or types, `hxtweb.js` posts the event. The
    library sends the matching message (`mouseUp`, `textChanged`...) to the
-   visitor's copy of the stack, so your handlers run in the real engine.
+   visitor's copy of the stack, so your handlers run in the real engine. A
+   click or drag on a shape, picture or widget is replayed by the engine
+   itself at the same place (`click at`, `drag from ... to`), for scripts
+   that work out what was hit from where the mouse is.
 6. The library compares the controls with what it last sent and pushes only
    the differences. `hxtweb.js` updates those elements.
 
@@ -54,8 +57,9 @@ gives identical contents on any machine. It differs in three ways:
 
 - It holds a whole small system, not one app: a minimal Ubuntu, the engine,
   the X11 libraries and fonts the engine needs even headless, the data grid
-  and database libraries, and the two hxtWeb files. So the server needs
-  nothing installed except Docker.
+  and database libraries, the widgets and script libraries that come with
+  the IDE, and the two hxtWeb files. So the server needs nothing installed
+  except Docker.
 - It is built from a recipe, `deploy/image/Dockerfile`. Docker runs the
   steps once and keeps the result. That is the "Building the server image"
   line on a first deploy: minutes the first time, seconds afterwards.
@@ -79,7 +83,9 @@ and starts in about a second.
 **What runs on a server.** Two kinds of container:
 
 - One per app, each a running copy of the same engine image. The app's
-  folder (its stack and libraries) is attached from outside, read-only.
+  folder (its stack, libraries and extensions) is attached from outside,
+  read-only. One engine in that container serves every visitor of the app;
+  there is not a container for each visitor.
 - One for Caddy, from Caddy's own image.
 
 Six apps means seven containers sharing one engine image, so the engine and
@@ -94,6 +100,43 @@ an internal port (8765) that only Caddy can reach.
 Without Docker, `run-linux.sh` runs the engine directly on a Linux machine.
 You then install the libraries, manage the processes and set up HTTPS
 yourself.
+
+### Which engine
+
+The image is built around the HyperXTalk release named in the Dockerfile.
+A different Linux x86-64 engine is used instead when its AppImage is on the
+server as `~/hxtweb/engine.AppImage`; the next deploy rebuilds the image
+around it.
+
+That matters for three things, which need an engine later than 0.9.15:
+
+- widgets drawn as SVG and clicked by their own code (`export snapshot ...
+  as SVG`, `click at` with no window, `the redrawCount`);
+- dragging a script-built control such as the Splitter (`drag` with no
+  window, and `the mouseLoc` answering with the place of the scripted
+  mouse);
+- clicking a script-built control that asks for `the mouseLoc`.
+
+On an older engine the rest works. Such a widget is a PNG, and a click on
+it is passed on as plain `mouseDown` and `mouseUp`. A click on a shape is
+passed on the same way, after a `mouseMove` to the place. A drag is ignored
+and the shape goes back where it was. For the mouse, hxtWeb tests the engine once, when it first needs to
+know, and does not guess from the version number.
+
+### What is sent with an app
+
+The app's folder on the server holds the stack, an `app.conf` with its
+settings, a `libs` folder of library stacks and an `extensions` folder of
+widgets and script libraries (one folder each, as the IDE keeps them). The
+deploy window fills these from what the stack uses:
+
+- libraries you have loaded whose handlers the stack calls;
+- widgets of your own that the stack contains;
+- script libraries the stack names or calls, such as the Date Picker.
+
+The image has its own copy of everything that comes with the IDE. When an
+extension is in both places, the one sent with the app is used, so a newer
+copy on your computer is the one that runs.
 
 ## Caddy, and why not nginx
 
@@ -143,12 +186,13 @@ be Linux.
 
 ## The browser script, `hxtweb.js`
 
-About a thousand lines of plain JavaScript, the same file for every app,
-with no application logic in it.
+About 1,600 lines of plain JavaScript, the same file for every app, with no
+application logic in it.
 
 **Starting a session.** On loading, it opens one long-lived connection to
-the server (an event stream). The server creates the visitor's copy of the
-stack at that moment and sends back a session name. If the connection
+the server (an event stream), saying whether the device is in light or
+dark. The server creates the visitor's copy of the stack at that moment and
+sends back a session name. If the connection
 drops, the script retries a few times asking for the same session, which
 the server keeps for a short while.
 
@@ -167,7 +211,10 @@ the server keeps for a short while.
 - editable fields: an input or text area;
 - locked fields: styled text, rebuilt tag by tag;
 - lists and table-style data grids: rows in an HTML table;
-- graphics and icon widgets: SVG shapes;
+- graphics: a rectangle, rounded rectangle or oval is a box, with its
+  label, corner radius and blend level; lines, polygons and curves are SVG
+  shapes;
+- icon widgets: SVG shapes;
 - header bars, navigation bars and segmented controls: rows of buttons;
 - line graphs, clocks, spinners and colour swatches: SVG, drawn from the
   widget's properties as the widget draws itself on the desktop;
@@ -183,6 +230,10 @@ the server keeps for a short while.
   picture. Otherwise it is a PNG, redrawn when a property changes;
 - groups: a box that holds and clips its children.
 
+A control that a script builds out of shapes and fields, such as the Date
+Picker's calendar, needs nothing of its own: its shapes are drawn one by
+one like any others.
+
 Every control sits at the exact pixel position it has in the stack, so the
 page looks like the card and does not reflow like an ordinary web page.
 
@@ -193,6 +244,20 @@ and the server in agreement:
 - Events go one at a time, in order.
 - Text typed since the last event rides along with the next one, so a
   handler reading a field sees what the visitor sees.
+
+A click on a shape, picture or field also carries where in the control it
+landed. A shape or picture can be dragged: it follows the mouse in the
+browser (a tall one sideways, a wide one up and down), and when it is let
+go the start and end points are sent as one drag. The server replays the
+drag, the stack's script lays things out, and the page shows the result.
+If the server does nothing with it, the shape returns to where it was.
+Hovering is not reported.
+
+**Light and dark.** Colours the stack leaves to the system (the card, plain
+fields and lists, text) are the browser's to choose, and follow the
+visitor's device unless the app has chosen one appearance for everyone. The
+script tells the server when the device switches. Colours a script sets are
+the server's business: see "Light and dark" below.
 
 If the server refuses an event, a short notice appears across the top of
 the page.
@@ -208,15 +273,15 @@ others appears as typed and does not run.
 
 ## The library, `hxtweb.hyperxtalkscript`
 
-About 1,700 lines of xTalk, loaded with `start using`. Seven parts:
+About 2,300 lines of xTalk, loaded with `start using`. Seven parts:
 
 1. **The web server.** The engine has none built in, so the library reads
    HTTP requests from a socket and routes them: the page, `hxtweb.js`, the
    event stream, posted events and images.
 2. **Sessions.** One per visitor. When a browser opens the stream, the
-   library clones the stack invisibly, sends the clone the opening messages
-   a headless engine would not send by itself, asks data grids to draw, and
-   sends the whole card. A session whose browser has gone is kept for 30
+   library clones the stack invisibly, notes the visitor's light or dark
+   in it, sends the clone the opening messages a headless engine would not
+   send by itself, asks data grids to draw, and sends the whole card. A session whose browser has gone is kept for 30
    seconds, then its clone is deleted. No closing messages are sent, since
    `closeStack` handlers written for the desktop often quit. Database
    connections the session opened are closed, unless held in a global.
@@ -226,7 +291,9 @@ About 1,700 lines of xTalk, loaded with `start using`. Seven parts:
 4. **Browser events.** For a posted event the library finds the session and
    control, writes typed text into the real fields, sends the message to
    the control, takes one snapshot and sends the differences. Handlers run
-   as on the desktop, with `the target` and `me` the real control.
+   as on the desktop, with `the target` and `me` the real control. Clicks
+   and drags on shapes are replayed with `click at` and `drag`, so the
+   engine works out the target and sends the mouse messages itself.
 5. **Changes nobody clicked for.** Timers, `send ... in`, socket callbacks.
    A loop ten times a second re-checks sessions in which something is known
    to have happened, and a small time budget re-checks the rest in turn.
@@ -235,11 +302,39 @@ About 1,700 lines of xTalk, loaded with `start using`. Seven parts:
    versions that put the question in the right visitor's browser and wait
    for the reply.
 7. **Limits and settings.** Visitors at once, events a second, request
-   size; resizing mode, idle time, data grids as tables; loading widgets
-   and the database, XML and zip externals.
+   size; resizing mode, appearance, idle time, data grids as tables;
+   loading widgets, script libraries and the database, XML and zip
+   externals.
 
 The library has no HTTPS and no logins. HTTPS comes from Caddy; a login is
 up to the stack.
+
+## Light and dark
+
+A server has no desktop, so `the systemAppearance` is always `light` there,
+and one engine draws for every visitor of an app. The visitor's own mode
+therefore travels another way:
+
+1. The browser says `light` or `dark` when it connects, and again when the
+   device switches (many do by time of day).
+2. The library keeps that in `the webAppearance` of the visitor's copy of
+   the stack, set before `preOpenStack`. Being on the copy, it cannot leak
+   from one visitor to another.
+3. `systemAppearanceChanged` is sent to the card when the stack opens and
+   each time the value changes, which is the message a stack already
+   handles to redraw for a new appearance on the desktop.
+
+A script that sets its own colours reads `the webAppearance of this stack`
+and, where that is empty (on the desktop), `the systemAppearance`. The Date
+Picker library does this itself. A script that reads only
+`the systemAppearance` stays light on the web.
+
+An app can instead be light or dark for everyone: "Appearance" in the
+deploy window, or `appearance = dark` in `app.conf`. The page's own colours
+and `the webAppearance` then use that, whatever the visitor's device says.
+
+Two things stay as they are: colours you set yourself, in both modes, and
+widgets the engine draws as pictures, which are drawn in light.
 
 ## What limits the number of visitors
 

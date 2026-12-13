@@ -77,10 +77,14 @@ server to put it on (`root@203.0.113.5`), and press Deploy. The window:
 - lists the widgets of your own that the stack uses (those installed in
   your Extensions folder; the ones that come with the IDE are already on
   the server) and sends them with it;
+- lists the script libraries the stack uses, such as the Date Picker and
+  the Splitter, including the ones that come with the IDE, and sends them
+  too. The server uses the copy sent with the app in preference to its
+  own, so what runs there is what you have here;
 - saves the stack, builds the app folder described below, copies it to the
   server over SSH and starts the app, showing progress as it goes;
 - remembers what you typed for each stack. How the app behaves (resizing,
-  visitors at once, largest paste) is kept in the stack itself, in its
+  appearance, visitors at once, largest paste) is kept in the stack itself, in its
   `cHxtWeb` custom properties, so it travels with the stack; where it goes
   (server, web address) is kept on this computer.
 
@@ -296,7 +300,8 @@ folder with a manifest and a script-only stack) are loaded when the stack
 names one, as a control with the library as its behaviour does, or calls
 one of its commands. The server's engine has the ones the IDE comes with;
 the deploy window also sends the ones the stack uses, so a newer library or
-one of your own reaches a server that lacks it.
+one of your own reaches a server that lacks it. Where both have one, the
+copy sent with the app is used.
 
 Editing a cell in a table-style data grid is not supported; curves are
 drawn with straight segments. Menu accelerators, mnemonics and tags (`/K`,
@@ -608,6 +613,9 @@ With the library loaded, the function `isWebApp()` gives the same answer.
   background check, which can take seconds with many sessions. Call
   `hxtWebChanged` after such a change to send it immediately.
 - A session is deleted 30 seconds after its browser has gone.
+- Hovering is not passed on: a script hears nothing as the mouse moves
+  over a control, only clicks and drags.
+- Widgets drawn by the engine as pictures are always drawn in light.
 - The server engine (`server-community`) accepts connections but never
   delivers the socket messages, so a `-ui` standalone engine is required.
 
