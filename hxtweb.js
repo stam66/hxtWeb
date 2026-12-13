@@ -20,9 +20,18 @@
     // light or dark, as they would follow the desktop's, unless the app
     // has chosen one (see appearance below).
     ':root{color-scheme:light;--hxt-page:#f3f3f3;--hxt-card:#ececec;--hxt-edge:#c8c8c8;--hxt-line:#b4b4b4;' +
-      '--hxt-text:#1c1c1e;--hxt-field:#fff;--hxt-head:#ececec;--hxt-link:#06c}' +
+      '--hxt-text:#1c1c1e;--hxt-field:#fff;--hxt-head:#ececec;--hxt-link:#06c;' +
+      // what a widget drawn here uses where its stack gave it no colour
+      '--hxt-ink:#000;--hxt-accent:#0a60ff;--hxt-dim:#8a8a8e;--hxt-bar:rgb(244,244,244);--hxt-bar-ink:#000;--hxt-seg:#fff;--hxt-seg-edge:#9a9a9a;' +
+      '--hxt-seg-line:#c4c4c4;--hxt-seg-on:#2f6fdf;--hxt-sw:rgb(244,244,244);--hxt-sw-edge:rgb(109,109,109);--hxt-sw-on:rgb(10,95,244);--hxt-tree:rgb(244,244,244);--hxt-tree-ink:rgb(50,50,50);' +
+      '--hxt-tree-edge:rgb(109,109,109);--hxt-tree-on:rgb(10,95,244);--hxt-swatch:#fff;--hxt-swatch-edge:rgba(0,0,0,.196);' +
+      '--hxt-chequer:rgb(220,220,220)}' +
     ':root[data-hxt-look=dark]{color-scheme:dark;--hxt-page:#1b1b1d;--hxt-card:#2a2a2c;--hxt-edge:#48484c;--hxt-line:#5a5a5e;' +
-      '--hxt-text:#f2f2f7;--hxt-field:#1e1e20;--hxt-head:#3a3a3c;--hxt-link:#4da3ff}' +
+      '--hxt-text:#f2f2f7;--hxt-field:#1e1e20;--hxt-head:#3a3a3c;--hxt-link:#4da3ff;' +
+      '--hxt-ink:#f2f2f7;--hxt-accent:#4da3ff;--hxt-dim:#bebebe;--hxt-bar:rgb(44,44,46);--hxt-bar-ink:rgb(230,230,230);--hxt-seg:#3a3a3c;--hxt-seg-edge:#636366;' +
+      '--hxt-seg-line:#55555a;--hxt-seg-on:#2f6fdf;--hxt-sw:rgb(58,58,60);--hxt-sw-edge:rgb(140,140,142);--hxt-sw-on:rgb(10,95,244);--hxt-tree:#1e1e20;--hxt-tree-ink:#e5e5ea;' +
+      '--hxt-tree-edge:#6e6e73;--hxt-tree-on:rgb(10,95,244);--hxt-swatch:#2c2c2e;--hxt-swatch-edge:rgba(255,255,255,.25);' +
+      '--hxt-chequer:#5a5a5e}' +
     'html,body{height:100%}' +
     'body{margin:0;padding:24px;box-sizing:border-box;display:flex;flex-direction:column;' +
       'background:var(--hxt-page);color:var(--hxt-text);font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
@@ -41,6 +50,8 @@
     '#hxt-stage svg.hxt-graphic{overflow:visible}' +
     '#hxt-stage div.hxt-graphic{display:flex;align-items:center;justify-content:center;white-space:pre;cursor:default;user-select:none}' +
     '#hxt-stage .hxt-flat{background:none;border:none}' +
+    // the default button, the one Return presses, in the accent colour
+    '#hxt-stage button.hxt-default{background:var(--hxt-seg-on);color:#fff;border:1px solid transparent;border-radius:6px}' +
     '#hxt-stage svg.hxt-icon{overflow:visible;cursor:default}' +
     '#hxt-stage img.hxt-picture{cursor:default}' +
     '#hxt-stage svg.hxt-drawn{overflow:hidden;cursor:default}' +
@@ -60,30 +71,35 @@
     '#hxt-stage .hxt-row i.hxt-closed::before{border-left-color:currentColor;border-right-width:0;margin-top:-5px}' +
     '#hxt-stage .hxt-row i.hxt-open::before{border-top-color:currentColor;border-bottom-width:0;margin-top:-3px;left:0}' +
     '#hxt-stage .hxt-row b{flex:0 0 auto;padding:0 8px;font-weight:normal;cursor:pointer}' +
-    '#hxt-stage .hxt-seg{display:flex;overflow:hidden;border:1px solid #9a9a9a;background:#fff}' +
-    '#hxt-stage .hxt-seg button{flex:1;min-width:0;border:0;border-left:1px solid #c4c4c4;background:none;' +
+    '#hxt-stage .hxt-seg{display:flex;overflow:hidden;border:1px solid var(--hxt-seg-edge);background:var(--hxt-seg)}' +
+    '#hxt-stage .hxt-seg button{flex:1;min-width:0;border:0;border-left:1px solid var(--hxt-seg-line);background:none;' +
       'font:inherit;color:inherit;padding:0 6px;cursor:pointer;display:flex;align-items:center;justify-content:center}' +
     '#hxt-stage .hxt-seg button:first-child{border-left:0}' +
     '#hxt-stage .hxt-seg button svg{height:60%;max-width:80%}' +
-    '#hxt-stage .hxt-seg .hxt-on{background:#2f6fdf;color:#fff}' +
-    '#hxt-stage .hxt-bar{display:flex;align-items:center;border:0 solid #c8c8c8;border-bottom-width:1px;overflow:hidden}' +
+    '#hxt-stage .hxt-seg .hxt-on{background:var(--hxt-seg-on);color:#fff}' +
+    '#hxt-stage .hxt-bar{display:flex;align-items:center;border:0 solid var(--hxt-edge);border-bottom-width:1px;overflow:hidden}' +
     '#hxt-stage .hxt-bar>div{display:flex;align-items:center;flex:1;min-width:0}' +
     '#hxt-stage .hxt-bar>div:last-child{justify-content:flex-end}' +
     '#hxt-stage .hxt-bar .hxt-title{flex:2;justify-content:center;font-size:15px;font-weight:600;white-space:nowrap}' +
     '#hxt-stage .hxt-bar.hxt-android .hxt-title{justify-content:flex-start;font-weight:500}' +
-    '#hxt-stage .hxt-bar button{border:0;background:none;font:inherit;font-size:14px;color:#0a60ff;cursor:pointer;' +
+    '#hxt-stage .hxt-bar button{border:0;background:none;font:inherit;font-size:14px;color:var(--hxt-accent);cursor:pointer;' +
       'display:flex;align-items:center;gap:5px;padding:0 12px;height:100%}' +
     '#hxt-stage .hxt-bar button svg{height:20px;width:20px;overflow:visible}' +
     '#hxt-stage .hxt-nav{border-bottom-width:0;border-top-width:1px}' +
-    '#hxt-stage .hxt-nav button{flex:1;flex-direction:column;justify-content:center;gap:2px;font-size:10px;color:#8a8a8e;padding:0 4px}' +
+    '#hxt-stage .hxt-nav button{flex:1;flex-direction:column;justify-content:center;gap:2px;font-size:10px;color:var(--hxt-dim);padding:0 4px}' +
     '#hxt-stage .hxt-nav button svg{height:22px;width:22px}' +
-    '#hxt-stage .hxt-nav .hxt-on{color:#0a60ff}' +
+    '#hxt-stage .hxt-nav .hxt-on{color:var(--hxt-accent)}' +
     '#hxt-stage .hxt-switch{display:block}' +
     '#hxt-stage .hxt-switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}' +
-    '#hxt-stage .hxt-switch span{position:absolute;inset:0;border-radius:999px;background:#c9c9c9;transition:background .15s}' +
-    '#hxt-stage .hxt-switch span::after{content:"";position:absolute;top:2px;bottom:2px;left:2px;aspect-ratio:1;' +
-      'border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}' +
-    '#hxt-stage .hxt-switch input:checked+span{background:#34c759}' +
+    // drawn as the widget draws itself: a track 1.75 times as long as it is
+    // high, centred in the control with a margin, and a round knob as high
+    // as the track; the track takes the highlight colour when on
+    '#hxt-stage .hxt-switch span{position:absolute;left:var(--hxt-sw-x,0);top:var(--hxt-sw-y,0);width:var(--hxt-sw-w,100%);' +
+      'height:var(--hxt-sw-h,100%);box-sizing:border-box;border-radius:999px;background:var(--hxt-sw);' +
+      'border:1px solid var(--hxt-sw-edge);transition:background .15s}' +
+    '#hxt-stage .hxt-switch span::after{content:"";position:absolute;top:-1px;bottom:-1px;left:-1px;aspect-ratio:1;' +
+      'box-sizing:border-box;border-radius:50%;background:var(--hxt-sw);border:1px solid var(--hxt-sw-edge);transition:transform .15s}' +
+    '#hxt-stage .hxt-switch input:checked+span{background:var(--hxt-sw-on)}' +
     '#hxt-stage .hxt-switch input:checked+span::after{transform:translateX(calc(var(--hxt-travel,20px)))}' +
     '#hxt-stage textarea{resize:none}' +
     '#hxt-stage .hxt-list{overflow:auto;background:var(--hxt-field);border:1px solid var(--hxt-line);cursor:default;user-select:none}' +
@@ -97,7 +113,7 @@
     '#hxt-notice{display:none;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10;' +
       'max-width:min(560px,90vw);padding:10px 16px;border-radius:8px;background:#3a2f1f;color:#fff;' +
       'font:13px -apple-system,"Segoe UI",system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.25)}' +
-    'dialog.hxt-dialog{border:1px solid #b4b4b4;border-radius:8px;padding:18px 20px;min-width:260px;max-width:440px;' +
+    'dialog.hxt-dialog{border:1px solid var(--hxt-line);border-radius:8px;padding:18px 20px;min-width:260px;max-width:440px;' +
       'font:13px -apple-system,"Segoe UI",system-ui,sans-serif}' +
     'dialog.hxt-dialog p{margin:0 0 14px;white-space:pre-wrap}' +
     'dialog.hxt-dialog input{width:100%;box-sizing:border-box;margin:0 0 14px;font:inherit}' +
@@ -348,6 +364,7 @@
     } else if (c.kind === 'button') {
       el = document.createElement('button');
       if (kindStyle === 'transparent') el.className = 'hxt-flat';
+      if (c.default === 'true') el.classList.add('hxt-default');
       entry.input = el;
       entry.text = el;
       el.addEventListener('click', function () { send(c.id, 'mouseUp'); });
@@ -483,8 +500,18 @@
       entry.el.style.writingMode = entry.wide ? '' : 'vertical-lr';
     }
     if (entry.el.classList.contains('hxt-switch')) {
-      // how far the knob slides: the track's width less the knob's
-      entry.el.style.setProperty('--hxt-travel', Math.max(0, (r[2] - r[0]) - (r[3] - r[1])) + 'px');
+      // the track, as the widget works it out, and how far the knob slides:
+      // the track's width less the knob's
+      var halfW = (r[2] - r[0]) / 2 - 4;
+      var halfH = (r[3] - r[1]) / 2 - 4;
+      if (halfH * 1.75 < halfW) halfW = halfH * 1.75; else halfH = halfW / 1.75;
+      halfW = Math.max(0, halfW);
+      halfH = Math.max(0, halfH);
+      entry.el.style.setProperty('--hxt-sw-x', ((r[2] - r[0]) / 2 - halfW) + 'px');
+      entry.el.style.setProperty('--hxt-sw-y', ((r[3] - r[1]) / 2 - halfH) + 'px');
+      entry.el.style.setProperty('--hxt-sw-w', halfW * 2 + 'px');
+      entry.el.style.setProperty('--hxt-sw-h', halfH * 2 + 'px');
+      entry.el.style.setProperty('--hxt-travel', Math.max(0, (halfW - halfH) * 2) + 'px');
     }
     if (entry.kind === 'group') {
       Object.keys(controls).forEach(function (other) {
@@ -607,7 +634,7 @@
     var pad = Math.max(4, Math.min(10, Math.min(size.w, size.h) * 0.15));
     var inner = { x: pad, y: pad, width: Math.max(0, size.w - pad * 2), height: Math.max(0, size.h - pad * 2) };
     shape('rect', { x: 0.5, y: 0.5, width: Math.max(0, size.w - 1), height: Math.max(0, size.h - 1), rx: 5,
-      fill: '#fff', stroke: 'rgba(0,0,0,0.196)' }, el);
+      fill: 'var(--hxt-swatch)', stroke: 'var(--hxt-swatch-edge)' }, el);
     if (!entry.color) {
       // no colour: a red stroke across the empty space
       shape('line', { x1: pad, y1: pad, x2: size.w - pad, y2: size.h - pad, stroke: '#f00', 'stroke-width': 2 }, el);
@@ -621,7 +648,7 @@
       for (var row = 0; row * cell < inner.height; row++) {
         for (var col = row % 2; col < count; col += 2) {
           shape('rect', { x: pad + col * cell, y: pad + row * cell, width: cell,
-            height: Math.min(cell, inner.height - row * cell), fill: 'rgb(220,220,220)' }, el);
+            height: Math.min(cell, inner.height - row * cell), fill: 'var(--hxt-chequer)' }, el);
         }
       }
     }
@@ -639,7 +666,7 @@
       var angle = ((entry.offset || 0) + marker) / count * 2 * Math.PI;
       var scale = 0.3 + 0.7 * marker / count;
       shape('circle', { cx: size.w / 2 + Math.sin(angle) * (radius - big), cy: size.h / 2 - Math.cos(angle) * (radius - big),
-        r: entry.scale === 'false' ? big * 0.8 : big * scale, fill: colour(entry.color) || '#000', opacity: scale }, entry.el);
+        r: entry.scale === 'false' ? big * 0.8 : big * scale, fill: colour(entry.color) || 'var(--hxt-ink)', opacity: scale }, entry.el);
     }
   }
 
@@ -666,23 +693,23 @@
     var cy = size.h / 2;
     var font = radius / 5;
     shape('circle', { cx: cx, cy: cy, r: radius, fill: paint(colours[8 + night]) || 'none' }, el);
-    shape('circle', { cx: cx, cy: cy, r: radius * 0.06, fill: paint(colours[4 + night]) || '#000' }, el);
+    shape('circle', { cx: cx, cy: cy, r: radius * 0.06, fill: paint(colours[4 + night]) || 'var(--hxt-ink)' }, el);
     for (var number = 1; number <= 12; number++) {
       var angle = number % 12 * Math.PI / 6;
       var label = shape('text', { x: cx + Math.sin(angle) * (radius - font), y: cy - Math.cos(angle) * (radius - font),
         'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': font,
         'font-family': 'Helvetica Neue, Helvetica, Arial, sans-serif', 'font-weight': 300,
-        fill: paint(colours[night]) || '#000' }, el);
+        fill: paint(colours[night]) || 'var(--hxt-ink)' }, el);
       label.textContent = number;
     }
     function hand(length, turn, width, fill) {
-      shape('line', { x1: cx, y1: cy, x2: cx, y2: cy - length, stroke: fill || '#000', 'stroke-width': width,
+      shape('line', { x1: cx, y1: cy, x2: cx, y2: cy - length, stroke: fill || 'var(--hxt-ink)', 'stroke-width': width,
         transform: 'rotate(' + turn + ' ' + cx + ' ' + cy + ')' }, el);
     }
     hand(radius * 0.7, 6 * minute, size.w / 2 * 0.03, paint(colours[4 + night]));
     hand(radius * 0.45, 30 * (hour + minute / 60), size.w / 2 * 0.03, paint(colours[2 + night]));
     hand(radius * 0.7, 6 * second, size.w / 2 * 0.015, paint(colours[6 + night]));
-    shape('circle', { cx: cx, cy: cy, r: radius * 0.02, fill: paint(colours[6 + night]) || '#000' }, el);
+    shape('circle', { cx: cx, cy: cy, r: radius * 0.02, fill: paint(colours[6 + night]) || 'var(--hxt-ink)' }, el);
   }
 
   // Text is measured as the graph widget measures it, to leave the same
@@ -699,7 +726,7 @@
     function wide(text) { return ruler.measureText(String(text)).width; }
     function plain(number) { return String(Number(Number(number).toFixed(6))); }
 
-    var ink = colour(entry.color) || '#000';
+    var ink = colour(entry.color) || 'var(--hxt-ink)';
     var labels = [];
     var series = [];
     (entry.data || '').split('\n').forEach(function (line, row) {
@@ -847,12 +874,12 @@
     var delimiter = entry.delim || ',';
     var chosen = entry.hilited || '';
     if (chosen.slice(-delimiter.length) === delimiter) chosen = chosen.slice(0, -delimiter.length);
-    var ink = colour(entry.color) || 'rgb(50,50,50)';
-    var hilite = paint(entry.hilitecolor) || colour(entry.hilitecolor) || 'rgb(10,95,244)';
-    el.style.background = colour(entry.bg) || 'rgb(244,244,244)';
+    var ink = colour(entry.color) || 'var(--hxt-tree-ink)';
+    var hilite = paint(entry.hilitecolor) || colour(entry.hilitecolor) || 'var(--hxt-tree-on)';
+    el.style.background = colour(entry.bg) || 'var(--hxt-tree)';
     el.style.color = ink;
     el.style.fontSize = fontSize + 'px';
-    el.style.border = entry.border === 'false' ? '0' : '1px solid ' + (paint(entry.bordercolor) || colour(entry.bordercolor) || 'rgb(109,109,109)');
+    el.style.border = entry.border === 'false' ? '0' : '1px solid ' + (paint(entry.bordercolor) || colour(entry.bordercolor) || 'var(--hxt-tree-edge)');
     el.style.setProperty('--hxt-hilite', hilite);
     el.classList.toggle('hxt-hover', entry.hover !== 'false');
 
@@ -1058,8 +1085,14 @@
     entry.fit = [];
     var names = (entry.names || '').split(',').filter(Boolean);
     var icons = (entry.icons || '').split('\n');
-    el.style.background = entry.opaque === 'false' ? '' : (colour(entry.bg) || '#f7f7f7');
-    el.style.color = colour(entry.color) || '';
+    // A bar made in the IDE holds the widget's light colours as its own.
+    // The widget takes one that is still its light default as not chosen,
+    // and draws it for the appearance; so does this.
+    var nav = entry.bar === 'nav';
+    var ground = entry.bg === '244,244,244' ? '' : colour(entry.bg);
+    var ink = entry.color === (nav ? '128,128,128' : '0,0,0') ? '' : colour(entry.color);
+    el.style.background = entry.opaque === 'false' ? '' : (ground || 'var(--hxt-bar)');
+    el.style.color = ink || (nav ? '' : 'var(--hxt-bar-ink)');
     el.style.borderWidth = entry.border === 'true' ? '1px' : '0';
     if (entry.bar === 'nav') {
       var chosenIcons = (entry.hiliteicons || '').split('\n');
@@ -1085,7 +1118,11 @@
       if (entry.theme === 'Android') el.classList.add('hxt-android'); else el.classList.remove('hxt-android');
       names.forEach(function (name, index) {
         var asIcon = entry.itemstyle !== 'text';
-        var button = barItem(entry, index, asIcon, !asIcon, icons);
+        // the action on the left is always its icon, with its label too
+        // in the iOS look
+        var isLeft = index === 0 && entry.firstleft !== 'false';
+        var button = isLeft ? barItem(entry, index, true, entry.theme !== 'Android', icons)
+          : barItem(entry, index, asIcon, !asIcon, icons);
         button.addEventListener('click', function () {
           dirty['w_' + entry.id] = name;
           send(entry.id, 'mouseUp');
@@ -1112,8 +1149,8 @@
       if (!points) return;
       var shape = document.createElementNS(SVG, 'polyline');
       shape.setAttribute('points', points);
-      shape.setAttribute('fill', filled ? (colour(entry.bg) || '#fff') : 'none');
-      shape.setAttribute('stroke', entry.line > 0 ? (colour(entry.color) || '#000') : 'none');
+      shape.setAttribute('fill', filled ? (colour(entry.bg) || 'var(--hxt-field)') : 'none');
+      shape.setAttribute('stroke', entry.line > 0 ? (colour(entry.color) || 'var(--hxt-ink)') : 'none');
       shape.setAttribute('stroke-width', entry.line || 1);
       shape.setAttribute('stroke-linejoin', 'round');
       el.appendChild(shape);
@@ -1313,7 +1350,7 @@
       if (c.opaque !== undefined) entry.opaque = c.opaque === 'true';
       if (c.bg !== undefined) entry.bg = c.bg;
       el.style.background = entry.opaque ? colour(entry.bg) : '';
-      if (c.border !== undefined) el.style.border = c.border === 'true' ? '1px solid #b4b4b4' : '';
+      if (c.border !== undefined) el.style.border = c.border === 'true' ? '1px solid var(--hxt-line)' : '';
     }
     if (entry.kind === 'field' && entry.input) {
       // a field with no fill and no border is a place to type on top of
@@ -1355,8 +1392,8 @@
       if (entry.svg) {
         draw(entry);
       } else {
-        el.style.border = entry.line > 0 ? entry.line + 'px solid ' + (colour(entry.color) || '#000') : '';
-        el.style.background = entry.opaque ? (colour(entry.bg) || '#fff') : '';
+        el.style.border = entry.line > 0 ? entry.line + 'px solid ' + (colour(entry.color) || 'var(--hxt-ink)') : '';
+        el.style.background = entry.opaque ? (colour(entry.bg) || 'var(--hxt-field)') : '';
         el.style.borderRadius =
           entry.style === 'oval' ? '50%' : entry.style === 'roundrect' ? ((entry.radius || 15) / 2) + 'px' : '';
       }
@@ -1559,6 +1596,32 @@
   // appearance can draw again.
   var chosen = document.documentElement.getAttribute('data-hxt-appearance');
   var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  // How the visitor's device writes a date (day, month and year in which
+  // order) and which day its weeks start on, for scripts that would ask the
+  // system on the desktop: the server's own are those of its own country.
+  // The weekday is numbered as the engine does, 1 for Sunday.
+  function dateHabits() {
+    var order = '';
+    var first = '';
+    try {
+      order = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'numeric', day: 'numeric' })
+        .formatToParts(new Date(2003, 0, 2))
+        .filter(function (part) { return /^(year|month|day)$/.test(part.type); })
+        .map(function (part) { return part.type.charAt(0); }).join('');
+      if (!/^(dmy|mdy|ymd)$/.test(order)) order = '';
+      var locale = new Intl.Locale(new Intl.DateTimeFormat().resolvedOptions().locale);
+      var week = locale.getWeekInfo ? locale.getWeekInfo() : locale.weekInfo;
+      if (week && week.firstDay) {
+        first = week.firstDay % 7 + 1;
+      } else {
+        // a browser that does not say: Sunday where that is the custom
+        var region = locale.maximize().region;
+        first = /^(US|CA|MX|BR|JP|KR|TW|HK|IL|IN|PH|ZA|AU)$/.test(region) ? (region === 'AU' ? 2 : 1) : 2;
+      }
+    } catch (e) { /* an old browser: the server's own habits stand */ }
+    return (order ? '&d=' + order : '') + (first ? '&w=' + first : '');
+  }
+
   function appearance() {
     if (chosen === 'light' || chosen === 'dark') return chosen;
     return darkQuery && darkQuery.matches ? 'dark' : 'light';
@@ -1575,7 +1638,7 @@
 
   function connect() {
     // a new session is told whether this device is in light or dark
-    stream = new EventSource('/events' + (session ? '?s=' + encodeURIComponent(session) : '?a=' + appearance()));
+    stream = new EventSource('/events' + (session ? '?s=' + encodeURIComponent(session) : '?a=' + appearance() + dateHabits()));
     stream.onopen = function () { failures = 0; };
     stream.onerror = function () {
       stream.close();

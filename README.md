@@ -522,6 +522,20 @@ loads these for you on the desktop; here, name them in `HXTWEB_LIBS`: library
 stacks (the data grid library), script libraries (also put in use) and
 compiled extension modules (`module.lcm`).
 
+## Dates as the visitor writes them
+
+The server's own date format and first weekday are those of the server, not
+of the person looking. So the browser also says how the visitor's device
+writes a date and which day its weeks start on, and the library keeps both
+on the visitor's copy of the stack before `preOpenStack`:
+
+- `the webDateOrder of this stack`: `dmy`, `mdy` or `ymd`;
+- `the webFirstWeekday of this stack`: 1 (Sunday) to 7 (Saturday).
+
+Both are empty on the desktop, and for a browser too old to say. The Date
+Picker library reads them itself. Month and weekday names are not passed
+on: they stay in the server's language.
+
 ## Size and resizing
 
 A stack appears at its own size, centred in the browser window. If its

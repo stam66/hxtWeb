@@ -36,6 +36,8 @@ constant kSSH = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o Con
 
 local sBusy        -- a job is running
 local sLibHilites  -- lines of the libs field still to be highlighted (see showLibraries)
+local sLibChosen   -- the libraries to send: what is highlighted, kept here because the
+                   -- field gives no highlights while its card is not the one showing
 local sPrefs       -- [stack file]["domain" | "server" | "resize" | "max" | "extra"]
 local sStackFile   -- the stack chosen in the window
 local sServer      -- the server chosen in the window: user@host
@@ -501,6 +503,7 @@ private command showLibraries
    end repeat
    delete the last char of tHilites
    put tHilites into sLibHilites
+   put tAll into sLibChosen
    hiliteLibraries
 end showLibraries
 
@@ -515,7 +518,7 @@ private function windowSettings
    put word 1 of field "maxmb" of card "Deploy" of me into tSettings["maxmb"]
    put resizeSetting(the label of button "resize" of card "Deploy" of me) into tSettings["resize"]
    put appearanceSetting(the label of button "appearance" of card "Deploy" of me) into tSettings["appearance"]
-   put the hilitedText of field "libs" of card "Deploy" of me into tSettings["libs"]
+   put sLibChosen into tSettings["libs"]
    return tSettings
 end windowSettings
 
@@ -1047,6 +1050,12 @@ on mouseUp
    local tName
    if sBusy then exit mouseUp
    put the short name of the target into tName
+   if tName is "libs" then
+      -- a click changes which libraries go with the stack
+      put empty into sLibHilites
+      put the hilitedText of field "libs" of card "Deploy" of me into sLibChosen
+      exit mouseUp
+   end if
    if tName is "servers" then
       -- a click in the list of servers chooses one
       set the itemDelimiter to tab

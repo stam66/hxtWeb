@@ -375,7 +375,7 @@ private function newSessionStack
    return tName
 end newSessionStack
 
-private function newSession pAppearance
+private function newSession pAppearance, pDateOrder, pFirstWeekday
    local tID
    put uuid() into tID
    put newSessionStack() into sSessions[tID]["stack"]
@@ -386,6 +386,11 @@ private function newSession pAppearance
    if sAppearance is not empty then put sAppearance into pAppearance
    if pAppearance is not "dark" then put "light" into pAppearance
    set the webAppearance of stack sSessions[tID]["stack"] to pAppearance
+   -- and how the visitor's device writes dates: "dmy", "mdy" or "ymd", and
+   -- the day its weeks start on (1 is Sunday). Empty when the browser did
+   -- not say; a script then asks the system, as on the desktop.
+   if pDateOrder is among the items of "dmy,mdy,ymd" then set the webDateOrder of stack sSessions[tID]["stack"] to pDateOrder
+   if pFirstWeekday is among the items of "1,2,3,4,5,6,7" then set the webFirstWeekday of stack sSessions[tID]["stack"] to pFirstWeekday
    put tID into sStackSessions[sSessions[tID]["stack"]]
    put the seconds into sSessions[tID]["seen"]
    openSession tID
@@ -555,7 +560,7 @@ private command openStream pSocket, pParams
          sendResponse pSocket, "503 Service Unavailable", "text/plain", "busy"
          exit openStream
       end if
-      put newSession(pParams["a"]) into tID
+      put newSession(pParams["a"], pParams["d"], pParams["w"]) into tID
    else if sSessions[tID] is not an array then
       -- a browser coming back after its session has been retired
       sendResponse pSocket, "410 Gone", "text/plain", "no such session"
@@ -1753,6 +1758,7 @@ private function takeSnapshot pStack
             end if
             put the style of tRef into tProps["style"]
             put the hilite of tRef into tProps["hilite"]
+            if the default of tRef then put "true" into tProps["default"]
             if tProps["style"] is "menu" then
                put the text of tRef into tProps["menu"]
                put the menuMode of tRef into tProps["menumode"]
