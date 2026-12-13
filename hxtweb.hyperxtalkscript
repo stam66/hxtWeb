@@ -48,6 +48,8 @@ local sExtensions    -- [kind]["folder"], ["props"]: extension modules loaded he
 local sIdleSeconds   -- overrides kIdleSeconds when set
 local sDatabases     -- true once the database library is loaded here
 local sConnections   -- [database connection id] = the session that opened it
+local sVector        -- whether the engine can export a control as SVG, once known
+local sClicks        -- false once the engine has refused a click with no window
 
 ------------------------------------------------------------------------
 -- Public
@@ -280,12 +282,24 @@ private command serveImage pSocket, pParams
    put pParams["s"] into tID
    put pParams["id"] into tControl
    if sSessions[tID] is an array and sSessions[tID]["snap"]["c"][tControl]["kind"] is "widget" then
-      -- A widget with no web equivalent is shown as a picture of itself. On
-      -- a Mac it is taken at twice its size, to stay sharp on dense screens;
-      -- on Linux a scaled picture comes out with its text squashed together,
-      -- so there it is taken at its own size.
+      -- A widget with no web equivalent is shown as a picture of itself.
+      -- An engine that can export what a control draws as SVG gives one that
+      -- is sharp at any size. (Asked for with "do": an engine that cannot
+      -- would not compile the statement.)
       put the long id of control id tControl of stack sSessions[tID]["stack"] into tFile
-      if the platform is "MacOS" then
+      if sVector is not false then
+         try
+            do "export snapshot from tFile to tData as SVG"
+            put true into sVector
+         catch tType
+            put empty into tData
+            if sVector is not true then put false into sVector
+         end try
+      end if
+      -- Otherwise a PNG. On a Mac it is taken at twice its size, to stay
+      -- sharp on dense screens; on Linux a scaled picture comes out with its
+      -- text squashed together, so there it is taken at its own size.
+      if tData is empty and the platform is "MacOS" then
          try
             export snapshot from tFile at size (the width of tFile * 2),(the height of tFile * 2) to tData as PNG
          end try
@@ -309,7 +323,9 @@ private command serveImage pSocket, pParams
       exit serveImage
    end if
    put "application/octet-stream" into tType
-   if byte 2 to 4 of tData is "PNG" then
+   if byte 1 to 4 of tData is "<svg" then
+      put "image/svg+xml" into tType
+   else if byte 2 to 4 of tData is "PNG" then
       put "image/png" into tType
    else if byte 1 to 3 of tData is "GIF" then
       put "image/gif" into tType
@@ -887,8 +903,14 @@ private command handleEvent pSocket, pParams
       try
          switch pParams["msg"]
             case "mouseUp"
-               dispatch "mouseDown" to tRef with 1
-               dispatch "mouseUp" to tRef with 1
+               if widgetClick(tID, tControl, tRef, pParams["c_" & tControl]) then
+                  -- the widget tells its script what happened itself, a
+                  -- moment later; what changes then is looked for then
+                  put true into sDirty[tID]
+               else
+                  dispatch "mouseDown" to tRef with 1
+                  dispatch "mouseUp" to tRef with 1
+               end if
                break
             case "menuPick"
                dispatch "menuPick" to tRef with pParams["m_" & tControl]
@@ -1865,6 +1887,15 @@ private command widgetLook pRef, @xProps, @xColors
                   put tName & "=" & tValue & return after tAll
                end try
             end repeat
+            -- what else changes how it looks: the control's own colours
+            -- and font, and (where the engine counts them) how many times
+            -- the widget has asked to be drawn again
+            repeat for each item tName in "foregroundColor,backgroundColor,hiliteColor,borderColor,textFont,textSize,textStyle,enabled"
+               put tName & "=" & value("the" && tName && "of" && pRef) & return after tAll
+            end repeat
+            try
+               put "redraws=" & value("the redrawCount of" && pRef) & return after tAll
+            end try
             put md5Digest(tAll & xProps["rect"]) into tAll
             get binaryDecode("H*", tAll, xProps["sig"])
       end switch
@@ -1873,6 +1904,28 @@ private command widgetLook pRef, @xProps, @xColors
       put "missing" into xProps["sig"]
    end try
 end widgetLook
+
+-- A click on a widget that is shown as a picture. An engine that can click
+-- with no window is asked to click there, so the widget's own code decides
+-- what the click means, as on the desktop. pWhere is the place within the
+-- widget. False if that could not be done, and the script should just be
+-- sent mouseUp.
+private function widgetClick pID, pControl, pRef, pWhere
+   local tX, tY, tRect
+   if sClicks is false then return false
+   if sSessions[pID]["snap"]["c"][pControl]["sig"] is empty then return false
+   if not matchText(pWhere, "^([0-9]+),([0-9]+)$", tX, tY) then return false
+   put the rect of pRef into tRect
+   if tX >= item 3 of tRect - item 1 of tRect or tY >= item 4 of tRect - item 2 of tRect then return false
+   try
+      click at (item 1 of tRect + tX),(item 2 of tRect + tY)
+   catch tRect
+      -- "stack is not open": an engine that needs a window to click in
+      put false into sClicks
+      return false
+   end try
+   return true
+end widgetClick
 
 -- The rows a tree view is showing, one per line: how deep, what it is ("o"
 -- an open branch, "c" a closed one, "l" a value, "L" a value too long to

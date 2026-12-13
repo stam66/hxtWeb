@@ -175,7 +175,12 @@ the server keeps for a short while.
 - browser widgets: a frame showing the same address;
 - a widget with a `web.js` in its folder: whatever that script draws (the
   README's "A web version for a widget of your own" has the details);
-- any other widget: a picture of it made on the server;
+- any other widget: a picture of it made on the server. Where the engine
+  can, the picture is SVG (`export snapshot ... as SVG` records what the
+  widget draws instead of rendering it), a click is replayed on the
+  server with `click at` so the widget's own code handles it, and
+  `the redrawCount` of the widget tells the server when to offer a new
+  picture. Otherwise it is a PNG, redrawn when a property changes;
 - groups: a box that holds and clips its children.
 
 Every control sits at the exact pixel position it has in the stack, so the

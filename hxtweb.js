@@ -294,7 +294,18 @@
       el = document.createElement('img');
       el.className = 'hxt-picture';
       el.alt = '';
+      el.draggable = false;
       entry.picture = true;
+      // where it was clicked goes too: the server clicks the widget there,
+      // and the widget's own code decides what that means
+      el.addEventListener('click', function (event) {
+        event.stopPropagation();
+        var box = el.getBoundingClientRect();
+        var x = Math.round((event.clientX - box.left) * (entry.rect[2] - entry.rect[0]) / (box.width || 1));
+        var y = Math.round((event.clientY - box.top) * (entry.rect[3] - entry.rect[1]) / (box.height || 1));
+        dirty['c_' + c.id] = Math.max(0, x) + ',' + Math.max(0, y);
+        send(c.id, 'mouseUp');
+      });
     } else if (c.kind === 'scrollbar' && kindStyle === 'progress') {
       el = document.createElement('progress');
     } else if (c.kind === 'scrollbar') {
@@ -378,7 +389,7 @@
     entry.el = el;
     // On the desktop any control can be clicked, not just buttons: a locked
     // field, an image, a filled shape. Their scripts get the click too.
-    if (!entry.input && !entry.own && !entry.list && c.kind !== 'group' && c.kind !== 'datagrid') {
+    if (!entry.input && !entry.own && !entry.picture && !entry.list && c.kind !== 'group' && c.kind !== 'datagrid') {
       el.addEventListener('click', function (event) {
         event.stopPropagation();
         send(c.id, 'mouseUp');

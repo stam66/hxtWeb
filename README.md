@@ -225,7 +225,7 @@ droplet, with an `sslip.io` address for the certificate).
 | Spinner widget | a spinner that turns in the browser | `mouseDown`, `mouseUp` |
 | Colour swatch widget | the swatch in its colour | `mouseDown`, `mouseUp` |
 | Browser widget | a frame showing the same address | none |
-| Any other widget | a picture of it, refreshed when its properties change | `mouseDown`, `mouseUp` |
+| Any other widget | a picture of it, drawn by the widget itself (see below) | whatever the widget sends when clicked |
 
 Only colours the stack's author set are sent. Colours that come from the
 server's own system theme (dark mode, for one) are left out.
@@ -241,10 +241,30 @@ with the engine and from an `extensions/` folder in the app folder (one
 folder per extension, each with its `module.lcm` and `manifest.xml`). When
 running a stack file directly, name the folders in `HXTWEB_EXTENSIONS`.
 
-A widget shown as a picture is display only: a click reaches its script as
-`mouseUp`, but not the widget's own handling of where it was clicked. A
-picture does not move by itself either (a clock shows the time it was
-drawn). Widgets that draw with the graphics card cannot be shown.
+A widget with no web version is shown as a picture of itself, so any
+widget appears on the web with nothing done by its author. How good that
+picture is depends on the engine:
+
+- An engine with `export snapshot ... as SVG`, `click at` with no window
+  and `the redrawCount` of a widget (the `feat/vector-snapshot` engine
+  branch; in no release yet) gives a vector picture, sharp at any size.
+  A click is passed on with its place, and the server clicks the widget
+  there, so the widget's own code decides what the click means and sends
+  its own messages, as on the desktop. The picture is fetched again
+  whenever the widget redraws itself.
+- Any other engine gives a PNG, refreshed when the widget's properties
+  change. It is display only: a click reaches the script as `mouseDown`
+  and `mouseUp`, but not the widget's own handling of where it was
+  clicked.
+
+hxtWeb finds out which it has by trying, so the same files run on both.
+
+Either way only clicks are passed on: not hovering, dragging, scrolling
+or typing inside the widget. A picture that changes by itself (a clock)
+is only looked at again when something else happens or the page's regular
+check comes round, so it can lag by some seconds. Widgets that draw with
+the graphics card cannot be shown. A widget that should feel at home in
+the browser can bring its own web version instead (below).
 
 Limits of the widgets drawn in the browser:
 
@@ -260,10 +280,10 @@ Limits of the widgets drawn in the browser:
   widget's messages and `do ... in widget` do not work.
 - Tile widget: still a picture; its colours cannot be read from script.
 
-**A web version for a widget of your own.** A widget that does not ship
-with the engine is a picture unless its folder holds a `web.js` beside
-`module.lcm`. hxtWeb then sends that script to the browser and lets it
-draw the widget. The deploy tools copy the whole folder, so nothing else
+**A web version for a widget of your own.** This is optional: without
+it the widget is the picture described above. A widget whose folder holds
+a `web.js` beside `module.lcm` is drawn by that script instead: hxtWeb
+sends it to the browser and lets it draw the widget. The deploy tools copy the whole folder, so nothing else
 needs doing. `examples/rating/` is a complete widget to copy from.
 
 Near its top, in comments, `web.js` says what the server has to know:
