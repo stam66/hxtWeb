@@ -1992,7 +1992,12 @@ private command widgetLook pRef, @xProps, @xColors
             put the itemLabels of pRef into xProps["labels"]
             put the itemStyle of pRef into xProps["itemstyle"]
             put the firstItemLeft of pRef into xProps["firstleft"]
+            -- The widget's look is "native" unless a script sets it, and
+            -- native here is the server's (Android on Linux). Only a look
+            -- that differs from that was chosen; otherwise the browser
+            -- uses the visitor's own (iOS on Apple devices).
             put the theme of pRef into xProps["theme"]
+            if (xProps["theme"] is "iOS") is (the platform is "MacOS") then put empty into xProps["theme"]
             put the opaque of pRef into xProps["opaque"]
             put the showBorder of pRef into xProps["border"]
             put ownColor(pRef, "foregroundColor", xColors) into xProps["color"]

@@ -874,12 +874,15 @@
     var delimiter = entry.delim || ',';
     var chosen = entry.hilited || '';
     if (chosen.slice(-delimiter.length) === delimiter) chosen = chosen.slice(0, -delimiter.length);
-    var ink = colour(entry.color) || 'var(--hxt-tree-ink)';
-    var hilite = paint(entry.hilitecolor) || colour(entry.hilitecolor) || 'var(--hxt-tree-on)';
-    el.style.background = colour(entry.bg) || 'var(--hxt-tree)';
+    // as for the bars: a colour that is still the widget's light default
+    // is one nobody chose, and follows the appearance
+    function own(value, standard) { return value === standard ? '' : (paint(value) || colour(value)); }
+    var ink = own(entry.color, '50,50,50') || 'var(--hxt-tree-ink)';
+    var hilite = own(entry.hilitecolor, '10,95,244') || 'var(--hxt-tree-on)';
+    el.style.background = own(entry.bg, '244,244,244') || 'var(--hxt-tree)';
     el.style.color = ink;
     el.style.fontSize = fontSize + 'px';
-    el.style.border = entry.border === 'false' ? '0' : '1px solid ' + (paint(entry.bordercolor) || colour(entry.bordercolor) || 'var(--hxt-tree-edge)');
+    el.style.border = entry.border === 'false' ? '0' : '1px solid ' + (own(entry.bordercolor, '109,109,109') || 'var(--hxt-tree-edge)');
     el.style.setProperty('--hxt-hilite', hilite);
     el.classList.toggle('hxt-hover', entry.hover !== 'false');
 
@@ -1115,13 +1118,17 @@
       var right = document.createElement('div');
       title.className = 'hxt-title';
       if (entry.showlabel !== 'false') title.textContent = entry.label || '';
-      if (entry.theme === 'Android') el.classList.add('hxt-android'); else el.classList.remove('hxt-android');
+      // the look the stack chose, or else the visitor's own device's,
+      // as the widget takes its computer's on the desktop
+      var android = entry.theme ? entry.theme === 'Android'
+        : !/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+      el.classList.toggle('hxt-android', android);
       names.forEach(function (name, index) {
         var asIcon = entry.itemstyle !== 'text';
         // the action on the left is always its icon, with its label too
         // in the iOS look
         var isLeft = index === 0 && entry.firstleft !== 'false';
-        var button = isLeft ? barItem(entry, index, true, entry.theme !== 'Android', icons)
+        var button = isLeft ? barItem(entry, index, true, !android, icons)
           : barItem(entry, index, asIcon, !asIcon, icons);
         button.addEventListener('click', function () {
           dirty['w_' + entry.id] = name;
