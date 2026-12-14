@@ -272,13 +272,136 @@ On the computer you deploy from:
   Windows 10 and later have them once OpenSSH Client is turned on; the
   Windows side has not been tested.
 - **An SSH key the server accepts.** One with a passphrase has to be
-  unlocked first with `ssh-add`.
+  unlocked first with `ssh-add`. See "Setting up an SSH key" if you have
+  none.
 
 Managed container platforms that run a container without giving you a
 server could run the image, but the deploy window and script assume SSH and
 Docker Compose on a machine you control. That route has not been tried.
 
 The server has to be Linux, whatever the computer you deploy from.
+
+### Setting up an SSH key
+
+An SSH key is a pair of files: a private one that stays on your computer
+and a public one, ending in `.pub`, that goes on the server. The server
+lets in whoever holds the private half of a public key it has been given.
+The tool that makes them is `ssh-keygen`, part of OpenSSH, which macOS,
+Linux and Windows all have. Do this on the computer you deploy from, in a
+terminal (PowerShell on Windows).
+
+**1. Make a key**, once:
+
+```
+ssh-keygen -t ed25519
+```
+
+It asks where to save the key, showing a name in brackets. Press Return to
+accept it: that is `id_ed25519` in the `.ssh` folder of your home folder,
+the name `ssh` looks for by itself. If it says the file already exists,
+you have a key already: answer no and use that one, because overwriting it
+locks you out of every server that trusts it. It then asks twice for a
+passphrase. That is optional (Return twice for none); it protects the key
+if the computer is stolen.
+
+The "fingerprint" and the box of characters it prints at the end are for
+information. Nothing is done with them.
+
+**2. Give the server the public key.** How depends on whether the server
+accepts a password.
+
+*A server that still accepts a password.* One command copies the key
+over, asking for the server password once:
+
+- macOS and Linux:
+
+  ```
+  ssh-copy-id root@203.0.113.5
+  ```
+
+- Windows, which has no `ssh-copy-id`:
+
+  ```
+  type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh root@203.0.113.5 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+  ```
+
+*A server that accepts keys only.* Many hosts set a new server up this
+way when you give them a key as you create it, and a login then fails
+with `Permission denied (publickey)`. A new computer cannot add its own
+key to such a server; it has to be added from somewhere that can already
+get in.
+
+- Show the public key and copy the single line it prints, which starts
+  with `ssh-ed25519`. On macOS and Linux:
+
+  ```
+  cat ~/.ssh/id_ed25519.pub
+  ```
+
+  On Windows:
+
+  ```
+  type $env:USERPROFILE\.ssh\id_ed25519.pub
+  ```
+
+- On a computer that can already log in, or in the web console most hosts
+  offer for a server, add that line to the server's list. Paste it
+  between the single quotes:
+
+  ```
+  ssh root@203.0.113.5 "echo 'PASTE THE LINE HERE' >> ~/.ssh/authorized_keys"
+  ```
+
+  In the host's web console you are on the server already, so leave out
+  the `ssh root@203.0.113.5` and the double quotes.
+
+**3. Check.**
+
+```
+ssh root@203.0.113.5
+```
+
+The first time, `ssh` shows the server's own fingerprint and asks whether
+to continue. Answer `yes`; it remembers the server and does not ask again.
+You should then be logged in without being asked for the server password.
+Type `exit` to leave.
+
+The server is now ready to be added in the deploy window's Servers tab.
+
+#### A key with its own name
+
+To keep a separate key for hxtWeb, name it with `-f` and point the other
+steps at it with `-i`:
+
+```
+ssh-keygen -t ed25519 -f ~/.ssh/hxtweb
+ssh-copy-id -i ~/.ssh/hxtweb.pub root@203.0.113.5
+ssh -i ~/.ssh/hxtweb root@203.0.113.5
+```
+
+On Windows write `$env:USERPROFILE\.ssh\hxtweb` in place of
+`~/.ssh/hxtweb`. If you type the name at `ssh-keygen`'s question instead
+of using `-f`, give the whole path: a bare name saves the key in whatever
+folder the terminal is in.
+
+In the deploy window, choose the private file (`hxtweb`, not
+`hxtweb.pub`) with "Key file..." on the Servers tab.
+
+#### A key with a passphrase
+
+The deploy cannot type a passphrase, so unlock the key once in a
+terminal:
+
+- macOS: `ssh-add --apple-use-keychain ~/.ssh/hxtweb`, which the keychain
+  keeps across restarts.
+- Linux: `ssh-add ~/.ssh/hxtweb`, until you log out.
+- Windows: `ssh-add $env:USERPROFILE\.ssh\hxtweb`. This needs the
+  "OpenSSH Authentication Agent" service, which is off until you start it
+  in Services.
+
+These are the standard OpenSSH steps. The macOS ones are the ones used
+while building hxtWeb; the Windows commands have not been run from start
+to finish.
 
 ### No domain? Use sslip.io
 

@@ -125,7 +125,9 @@ from the server's to the usual one.
 once. Add asks where to log in (`root@203.0.113.5`), for an optional name,
 and which SSH key to use: your default keys or a key file. Only the key
 file's place is stored, never the key or its passphrase. Check server tests
-the login and offers to install Docker if it is missing.
+the login and offers to install Docker if it is missing. If you have no SSH
+key yet, "Setting up an SSH key" in [How hxtWeb works](docs/how-it-works.md)
+goes through making one.
 
 A key with a passphrase has to be unlocked once in a terminal (`ssh-add
 --apple-use-keychain ~/.ssh/yourkey` on a Mac). With the key file chosen
