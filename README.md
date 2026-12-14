@@ -71,7 +71,10 @@ font, even with `-ui`:
 Open `hxtWeb Deploy.hyperxtalk` in the IDE (it has to stay in this folder,
 beside `hxtWebDeploy.hyperxtalkscript`, which holds its code). Choose the
 stack, give the web address it should have and the
-server to put it on (`root@203.0.113.5`), and press Deploy. The window:
+server to put it on (`root@203.0.113.5`), and press Deploy. With no domain
+of your own, a name such as `myapp.203-0-113-5.sslip.io` works for testing:
+see "No domain? Use sslip.io" in [How hxtWeb works](docs/how-it-works.md).
+The window:
 
 - lists the libraries the stack uses among those you have loaded, found by
   looking for their handler names in the stack's scripts; adjust the list

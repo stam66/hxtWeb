@@ -222,8 +222,8 @@ On the server:
 - **Ports 80 and 443 free, and open in any firewall**, for Caddy. See
   "A server that already runs nginx or Apache".
 - **A web address pointing at it**, one per app. Certificates need a name:
-  your own domain or a free one such as an `sslip.io` address. A bare IP
-  address gets no certificate.
+  your own domain, or a free `sslip.io` name for testing (see "No domain?
+  Use sslip.io"). A bare IP address gets no certificate.
 - **Internet access from the server on the first deploy**, to fetch Ubuntu,
   the engine and Caddy while the image is built.
 - **Enough memory and disk.** See "What limits the number of visitors". The
@@ -242,6 +242,27 @@ server could run the image, but the deploy window and script assume SSH and
 Docker Compose on a machine you control. That route has not been tried.
 
 The server has to be Linux, whatever the computer you deploy from.
+
+### No domain? Use sslip.io
+
+Every app needs a name, because a bare IP address cannot get an HTTPS
+certificate. Buying a domain and setting up its DNS is a lot to ask before
+a first test. [sslip.io](https://sslip.io) removes that step: it is a free
+public DNS service that turns any name containing an IP address into that
+address. There is nothing to register and nothing to set up.
+
+- `myapp.203-0-113-5.sslip.io` resolves to `203.0.113.5`. Write the
+  server's own IP address with dashes in place of the dots.
+- Give such a name as the web address and deploy. Caddy obtains a real
+  certificate for it, so the app is on HTTPS within a minute.
+- Any word in front works, so one server holds as many test apps as you
+  like: `orders.203-0-113-5.sslip.io`, `demo.203-0-113-5.sslip.io`.
+
+A new VPS and its IP address are therefore enough to try hxtWeb end to end.
+
+For a real app use your own domain. An sslip.io name depends on a service
+run by someone else, it shows the server's IP address, and it changes if
+the server's address does.
 
 ## The browser script, `hxtweb.js`
 
