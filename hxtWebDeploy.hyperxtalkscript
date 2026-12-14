@@ -35,6 +35,7 @@ constant kWindowVersion = 15
 constant kSSH = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
 
 local sBusy        -- a job is running
+local sLogTarget   -- where progress goes when another window deploys (hxtDeployLogTo)
 local sLibHilites  -- lines of the libs field still to be highlighted (see showLibraries)
 local sLibChosen   -- the libraries to send: what is highlighted, kept here because the
                    -- field gives no highlights while its card is not the one showing
@@ -1361,6 +1362,36 @@ command hxtDeploySetAppSettings pStackFile, pSettings
 end hxtDeploySetAppSettings
 
 ------------------------------------------------------------------------
+-- For another window that deploys (the IDE's Standalone Settings)
+
+-- Where a stack goes, as this computer remembers it: "domain", "server"
+-- (the one used last for anything, if the stack has none) and "servers",
+-- the saved ones, a line each: name, tab, address.
+function hxtDeployPlace pStackFile
+   local tPlace
+   loadPrefs
+   put sPrefs[pStackFile]["domain"] into tPlace["domain"]
+   put sPrefs[pStackFile]["server"] into tPlace["server"]
+   if tPlace["server"] is empty then put sPrefs[kLastServerKey] into tPlace["server"]
+   put sPrefs[kServersKey] into tPlace["servers"]
+   return tPlace
+end hxtDeployPlace
+
+command hxtDeploySetPlace pStackFile, pDomain, pServer
+   if pStackFile is empty then exit hxtDeploySetPlace
+   loadPrefs
+   put cleanAddress(pDomain) into sPrefs[pStackFile]["domain"]
+   put pServer into sPrefs[pStackFile]["server"]
+   savePrefs
+end hxtDeploySetPlace
+
+-- Progress is sent to pTarget as hxtDeployLogLine, with the text, until
+-- this is called with nothing.
+command hxtDeployLogTo pTarget
+   put pTarget into sLogTarget
+end hxtDeployLogTo
+
+------------------------------------------------------------------------
 -- Building and deploying
 --
 -- pSettings: "stack" (file), "domain", "server" (user@host, or "local" for
@@ -1881,7 +1912,9 @@ private command logLine pText
    filter pText without "HXTWEB-*"
    if pText is empty then exit logLine
    if char -1 of pText is not return then put return after pText
-   if there is a field "log" of this card of me then
+   if sLogTarget is not empty and exists(sLogTarget) then
+      dispatch "hxtDeployLogLine" to sLogTarget with pText
+   else if there is a field "log" of this card of me then
       put pText after field "log" of this card of me
       set the vScroll of field "log" of this card of me to 100000
    else
