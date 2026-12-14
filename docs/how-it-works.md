@@ -172,30 +172,66 @@ front end, limits how many visitors an app handles.
 
 ### A server that already runs nginx or Apache
 
-This is not supported yet. hxtWeb expects to have the server's ports 80 and
-443 to itself.
+hxtWeb brings its own web server. The first deploy starts a Caddy container
+that takes the server's ports 80 and 443, obtains the certificates and
+serves every hxtWeb app. It cannot share those ports, so a web server that
+is already there has to be turned off first. Running hxtWeb behind an
+existing nginx or Apache is not supported yet.
 
-- **What happens** (from reading the server script; not tried). The deploy copies the app and builds the image, then
-  fails when Caddy starts, with Docker reporting that the port is already
-  in use. The web server that was there is not touched and keeps working.
-- **Why moving Caddy does not fix it.** The server script can put Caddy on
-  other ports (`HXTWEB_HTTP_PORT` and `HXTWEB_HTTPS_PORT`, set when running
-  it from a terminal; the deploy window has no setting for them). Caddy
-  then cannot obtain certificates, because Let's Encrypt checks a name on
-  ports 80 and 443, and it still answers plain HTTP with a redirect to
-  HTTPS. So the other web server cannot simply pass requests on to it.
-- **Why the other web server cannot reach the apps directly.** The app
+Turning it off takes down any site it serves, so move those first, or give
+hxtWeb a server of its own (the smallest VPS is enough).
+
+1. See what holds the ports. The last column names the program: `nginx`,
+   `apache2` (Debian, Ubuntu) or `httpd` (Fedora, RHEL, Rocky, Alma).
+
+   ```
+   sudo ss -ltnp | grep -E ':(80|443)\s'
+   ```
+
+2. Stop it and keep it from starting at boot. Use the one that matches:
+
+   ```
+   sudo systemctl disable --now nginx
+   sudo systemctl disable --now apache2
+   sudo systemctl disable --now httpd
+   ```
+
+   This survives a reboot. The package and its settings stay on the disk,
+   and `sudo systemctl enable --now nginx` brings it back. A package
+   upgrade on Debian or Ubuntu can turn the service on again;
+   `sudo systemctl mask nginx` prevents that until it is unmasked.
+
+3. Run the first command again. It should print nothing. Then deploy.
+
+Two things to watch for:
+
+- **Certbot.** If certificates were set up with certbot, its renewal timer
+  keeps trying and failing. `sudo systemctl disable --now certbot.timer`
+  stops it. Caddy obtains its own certificates.
+- **A web server inside Docker.** If the first command shows
+  `docker-proxy`, another container holds the ports. `docker ps` shows
+  which, and `docker stop <name>` stops it.
+
+These are the usual commands for those systems. They have not been run as
+part of testing hxtWeb, which has only been deployed to servers with no
+other web server.
+
+If the old web server is left running (from reading the server script; not
+tried), the deploy copies the app and builds the image, then fails when
+Caddy starts, with Docker reporting that the port is already in use. The
+web server that was there is not touched and keeps working.
+
+Why the two cannot simply be combined:
+
+- **Moving Caddy does not help.** The server script can put Caddy on other
+  ports (`HXTWEB_HTTP_PORT` and `HXTWEB_HTTPS_PORT`, set when running it
+  from a terminal; the deploy window has no setting for them). Caddy then
+  cannot obtain certificates, because Let's Encrypt checks a name on ports
+  80 and 443, and it still answers plain HTTP with a redirect to HTTPS. So
+  the other web server cannot pass requests on to it.
+- **The other web server cannot reach the apps directly.** The app
   containers open no port on the server. Only Caddy, inside Docker's own
   network, can reach them.
-
-The ways round it today:
-
-- give hxtWeb a server of its own, which the smallest VPS is enough for;
-- stop the other web server and let Caddy serve its sites too, by hand;
-- write your own Docker Compose file that opens each app's port 8765 on
-  `127.0.0.1` and point the other web server at those, with its response
-  buffering turned off for them. This has not been tried, and the deploy
-  window's generated file would overwrite it.
 
 A "behind my own web server" setting, which would leave Caddy out and open
 each app on a local port, is the proper answer. It is not built.
@@ -219,7 +255,8 @@ On the server:
   hosting of the PHP-and-FTP kind will not do either.
 - **An x86-64 processor, ideally.** The Linux engine is built for x86-64
   only. On ARM it runs under emulation if that is set up, but slower.
-- **Ports 80 and 443 free, and open in any firewall**, for Caddy. See
+- **Ports 80 and 443 free, and open in any firewall**, for Caddy. An
+  nginx or Apache already on the server has to be turned off: see
   "A server that already runs nginx or Apache".
 - **A web address pointing at it**, one per app. Certificates need a name:
   your own domain, or a free `sslip.io` name for testing (see "No domain?
