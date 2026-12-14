@@ -15,6 +15,8 @@ login, so it belongs behind an HTTPS front end; see "Limits and protections".
 
 For a plain-language tour of the pieces (the engine, Docker, Caddy, the
 browser script and the library), see [How hxtWeb works](docs/how-it-works.md).
+It has a figure of how the pieces fit together, the list of what a server
+needs, and what happens on a server that already runs nginx or Apache.
 
 ## Files
 

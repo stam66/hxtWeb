@@ -3,3 +3,6 @@
 *.log
 *.pid
 examples/*/build/
+
+# figure sources (OmniGraffle)
+*.graffle

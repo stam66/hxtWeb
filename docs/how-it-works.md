@@ -6,6 +6,15 @@ measured limits).
 
 ## The pieces
 
+![The developer's IDE copies an app folder to the Linux server over SSH; the
+app container, started from the server image, holds the engine, the hxtWeb
+library and the stack; the visitor's browser reaches it over HTTPS through
+Caddy](how-it-fits-together.png)
+
+Only two connections cross the internet: the deploy, over SSH, and the
+visitor's page, over HTTPS. The IDE never talks to Caddy; the script it runs
+on the server writes Caddy's settings.
+
 | Piece | What it is | Where it runs |
 |---|---|---|
 | Your stack | The app, unmodified | Loaded by the engine |
@@ -159,31 +168,80 @@ It was chosen over nginx because deployment should need no setup:
 
 nginx would offer familiarity and a little more throughput. Neither matters
 much here: nobody edits the configuration by hand, and the engine, not the
-front end, limits how many visitors an app handles. Someone who already
-runs nginx could point it at the app containers, writing those blocks
-themselves; the deploy script only generates Caddy's.
+front end, limits how many visitors an app handles.
+
+### A server that already runs nginx or Apache
+
+This is not supported yet. hxtWeb expects to have the server's ports 80 and
+443 to itself.
+
+- **What happens** (from reading the server script; not tried). The deploy copies the app and builds the image, then
+  fails when Caddy starts, with Docker reporting that the port is already
+  in use. The web server that was there is not touched and keeps working.
+- **Why moving Caddy does not fix it.** The server script can put Caddy on
+  other ports (`HXTWEB_HTTP_PORT` and `HXTWEB_HTTPS_PORT`, set when running
+  it from a terminal; the deploy window has no setting for them). Caddy
+  then cannot obtain certificates, because Let's Encrypt checks a name on
+  ports 80 and 443, and it still answers plain HTTP with a redirect to
+  HTTPS. So the other web server cannot simply pass requests on to it.
+- **Why the other web server cannot reach the apps directly.** The app
+  containers open no port on the server. Only Caddy, inside Docker's own
+  network, can reach them.
+
+The ways round it today:
+
+- give hxtWeb a server of its own, which the smallest VPS is enough for;
+- stop the other web server and let Caddy serve its sites too, by hand;
+- write your own Docker Compose file that opens each app's port 8765 on
+  `127.0.0.1` and point the other web server at those, with its response
+  buffering turned off for them. This has not been tried, and the deploy
+  window's generated file would overwrite it.
+
+A "behind my own web server" setting, which would leave Caddy out and open
+each app on a local port, is the proper answer. It is not built.
 
 ## What a server needs
 
 Any Linux machine where you can install Docker and log in over SSH: a VPS,
-a cloud instance, a spare PC.
+a cloud instance, a spare PC. Nothing else is installed on it: the engine,
+its libraries and Ubuntu itself are inside the image.
 
-- **Docker and SSH access.** Shared web hosting of the PHP-and-FTP kind will
-  not do.
+On the server:
+
+- **Linux, of any distribution that runs Docker.** Ubuntu, Debian, Fedora,
+  Arch and the rest should all do, because the server only runs Docker and
+  the Ubuntu the engine needs is inside the image. Only Ubuntu, and Docker
+  Desktop on a Mac for local tests, have been tried.
+- **Docker with the Compose plugin.** "Check server" in the deploy window
+  offers to install both, using Docker's own script from `get.docker.com`.
+- **SSH access with a key**, as root or as a user allowed to run Docker. A
+  password login will not do: the deploy cannot type one. Shared web
+  hosting of the PHP-and-FTP kind will not do either.
 - **An x86-64 processor, ideally.** The Linux engine is built for x86-64
   only. On ARM it runs under emulation if that is set up, but slower.
-- **Ports 80 and 443 free**, for Caddy.
-- **A web address pointing at it.** Certificates need a name: your own
-  domain or a free one such as an `sslip.io` address. A bare IP address
-  gets no certificate.
-- **Enough memory.** See "What limits the number of visitors".
+- **Ports 80 and 443 free, and open in any firewall**, for Caddy. See
+  "A server that already runs nginx or Apache".
+- **A web address pointing at it**, one per app. Certificates need a name:
+  your own domain or a free one such as an `sslip.io` address. A bare IP
+  address gets no certificate.
+- **Internet access from the server on the first deploy**, to fetch Ubuntu,
+  the engine and Caddy while the image is built.
+- **Enough memory and disk.** See "What limits the number of visitors". The
+  image is stored once, however many apps there are.
+
+On the computer you deploy from:
+
+- **The HyperXTalk IDE**, with `ssh` and `tar`. macOS and Linux have both.
+  Windows 10 and later have them once OpenSSH Client is turned on; the
+  Windows side has not been tested.
+- **An SSH key the server accepts.** One with a passphrase has to be
+  unlocked first with `ssh-add`.
 
 Managed container platforms that run a container without giving you a
 server could run the image, but the deploy window and script assume SSH and
 Docker Compose on a machine you control. That route has not been tried.
 
-Windows and Mac are fine as the computer you deploy from. The server has to
-be Linux.
+The server has to be Linux, whatever the computer you deploy from.
 
 ## The browser script, `hxtweb.js`
 
