@@ -375,7 +375,28 @@ private function newSessionStack
    return tName
 end newSessionStack
 
-private function newSession pAppearance, pDateOrder, pFirstWeekday
+-- The names a browser sent for the months and weekdays, or empty unless
+-- they are exactly what is expected: 12, 12, 7 and 7 short plain names.
+private function checkedDateNames pNames
+   local tLine, tCount, tName, tWanted
+   if pNames is empty or the number of chars of pNames > 2000 then return empty
+   if the number of lines of pNames is not 4 then return empty
+   if matchText(pNames, "[\x00-\x08\x0B-\x1F<>]") then return empty
+   put 0 into tCount
+   repeat for each line tLine in pNames
+      add 1 to tCount
+      set the itemDelimiter to comma
+      put item tCount of "12,12,7,7" into tWanted
+      set the itemDelimiter to tab
+      if the number of items of tLine is not tWanted then return empty
+      repeat for each item tName in tLine
+         if tName is empty or the number of chars of tName > 40 then return empty
+      end repeat
+   end repeat
+   return pNames
+end checkedDateNames
+
+private function newSession pAppearance, pDateOrder, pFirstWeekday, pDateNames
    local tID
    put uuid() into tID
    put newSessionStack() into sSessions[tID]["stack"]
@@ -391,6 +412,11 @@ private function newSession pAppearance, pDateOrder, pFirstWeekday
    -- not say; a script then asks the system, as on the desktop.
    if pDateOrder is among the items of "dmy,mdy,ymd" then set the webDateOrder of stack sSessions[tID]["stack"] to pDateOrder
    if pFirstWeekday is among the items of "1,2,3,4,5,6,7" then set the webFirstWeekday of stack sSessions[tID]["stack"] to pFirstWeekday
+   -- and the names of the months and weekdays in the visitor's language:
+   -- four lines (months, short months, weekdays from Sunday, short
+   -- weekdays), the names in each separated by tabs
+   put checkedDateNames(pDateNames) into pDateNames
+   if pDateNames is not empty then set the webDateNames of stack sSessions[tID]["stack"] to pDateNames
    put tID into sStackSessions[sSessions[tID]["stack"]]
    put the seconds into sSessions[tID]["seen"]
    openSession tID
@@ -560,7 +586,7 @@ private command openStream pSocket, pParams
          sendResponse pSocket, "503 Service Unavailable", "text/plain", "busy"
          exit openStream
       end if
-      put newSession(pParams["a"], pParams["d"], pParams["w"]) into tID
+      put newSession(pParams["a"], pParams["d"], pParams["w"], pParams["n"]) into tID
    else if sSessions[tID] is not an array then
       -- a browser coming back after its session has been retired
       sendResponse pSocket, "410 Gone", "text/plain", "no such session"

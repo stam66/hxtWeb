@@ -544,15 +544,19 @@ iPad, the Android look on anything else. A look a script chose with
 
 The server's own date format and first weekday are those of the server, not
 of the person looking. So the browser also says how the visitor's device
-writes a date and which day its weeks start on, and the library keeps both
-on the visitor's copy of the stack before `preOpenStack`:
+writes a date, which day its weeks start on and what it calls the months
+and weekdays, and the library keeps them on the visitor's copy of the stack before `preOpenStack`:
 
 - `the webDateOrder of this stack`: `dmy`, `mdy` or `ymd`;
 - `the webFirstWeekday of this stack`: 1 (Sunday) to 7 (Saturday).
 
-Both are empty on the desktop, and for a browser too old to say. The Date
-Picker library reads them itself. Month and weekday names are not passed
-on: they stay in the server's language.
+- `the webDateNames of this stack`: the names of the months and weekdays in
+  the visitor's language, as four lines (months, short months, weekdays
+  from Sunday, short weekdays) with the names in each separated by tabs.
+
+All three are empty on the desktop, and for a browser too old to say. The
+Date Picker library reads them itself. Its own words ("Today") are not
+translated.
 
 ## Size and resizing
 

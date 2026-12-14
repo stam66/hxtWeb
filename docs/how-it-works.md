@@ -355,8 +355,9 @@ instead, when it connects:
 
 - **How dates are written.** The order of day, month and year and the day
   a week starts on go into `the webDateOrder` and `the webFirstWeekday` of
-  the visitor's copy of the stack. The Date Picker reads them. Month and
-  weekday names are not passed on and stay in the server's language.
+  the visitor's copy of the stack, and the names of the months and
+  weekdays in the visitor's language into `the webDateNames`. The Date
+  Picker reads them.
 - **A header bar's look.** "Native" means iOS on Apple devices and Android
   elsewhere, decided in the browser from the visitor's device, unless a
   script chose a look.

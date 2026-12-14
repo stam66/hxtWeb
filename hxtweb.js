@@ -1626,7 +1626,43 @@
         first = /^(US|CA|MX|BR|JP|KR|TW|HK|IL|IN|PH|ZA|AU)$/.test(region) ? (region === 'AU' ? 2 : 1) : 2;
       }
     } catch (e) { /* an old browser: the server's own habits stand */ }
-    return (order ? '&d=' + order : '') + (first ? '&w=' + first : '');
+    return (order ? '&d=' + order : '') + (first ? '&w=' + first : '') + dateNames();
+  }
+
+  // The names of the months and of the days of the week in the visitor's
+  // language, long and short: four lines, the names in each separated by
+  // tabs, the days from Sunday. Nothing if any is missing or the whole is
+  // unreasonably long.
+  function dateNames() {
+    try {
+      var lines = [['month', 'long', 12], ['month', 'short', 12], ['weekday', 'long', 7], ['weekday', 'short', 7]].map(function (kind) {
+        var options = { timeZone: 'UTC' };
+        options[kind[0]] = kind[1];
+        // A month asked for with its year comes as it stands above a
+        // calendar ("December 2026"); alone, some languages give the form
+        // that follows a day ("of December").
+        if (kind[0] === 'month' && kind[1] === 'long') options.year = 'numeric';
+        var format = new Intl.DateTimeFormat(undefined, options);
+        var names = [];
+        for (var index = 0; index < kind[2]; index++) {
+          // 4 January 2026 is a Sunday
+          var day = kind[0] === 'month' ? Date.UTC(2026, index, 15, 12) : Date.UTC(2026, 0, 4 + index, 12);
+          var name = format.formatToParts(new Date(day))
+            .filter(function (part) { return part.type === kind[0]; })
+            .map(function (part) { return part.value; }).join('');
+          // where that leaves only a number (the 12 of "2026年12月"), the
+          // month as it is written alone
+          if (/^\d+$/.test(name)) name = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'long' }).format(new Date(day));
+          names.push(name.replace(/[\t\n\r]/g, ' ').trim());
+        }
+        if (names.some(function (name) { return !name; })) throw new Error('a name is missing');
+        return names.join('\t');
+      });
+      var all = encodeURIComponent(lines.join('\n'));
+      return all.length < 3000 ? '&n=' + all : '';
+    } catch (e) {
+      return '';
+    }
   }
 
   function appearance() {
