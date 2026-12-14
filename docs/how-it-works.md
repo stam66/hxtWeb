@@ -128,7 +128,8 @@ know, and does not guess from the version number.
 The app's folder on the server holds the stack, an `app.conf` with its
 settings, a `libs` folder of library stacks and an `extensions` folder of
 widgets and script libraries (one folder each, as the IDE keeps them). The
-deploy window fills these from what the stack uses:
+deploy window fills these from what the stack uses, and sends everything
+it lists unless you click a line to leave it out:
 
 - libraries you have loaded whose handlers the stack calls;
 - widgets of your own that the stack contains;
@@ -254,8 +255,9 @@ If the server does nothing with it, the shape returns to where it was.
 Hovering is not reported.
 
 **Light and dark.** Colours the stack leaves to the system (the card, plain
-fields and lists, text) are the browser's to choose, and follow the
-visitor's device unless the app has chosen one appearance for everyone. The
+fields and lists, text, and the default colours of the widgets drawn here)
+are the browser's to choose, and follow the visitor's device unless the app
+has chosen one appearance for everyone. The
 script tells the server when the device switches. Colours a script sets are
 the server's business: see "Light and dark" below.
 
@@ -333,11 +335,31 @@ An app can instead be light or dark for everyone: "Appearance" in the
 deploy window, or `appearance = dark` in `app.conf`. The page's own colours
 and `the webAppearance` then use that, whatever the visitor's device says.
 
+A widget made in the IDE stores its light default colours as if they had
+been chosen. The widgets treat a colour that is still that default as not
+chosen, and so does `hxtweb.js`, or every bar and tree view made in the IDE
+would stay light.
+
 Two things stay as they are: colours you set yourself, in both modes, and
 widgets the engine draws as pictures. Before drawing one for a visitor the
 library sets its `hxtAppearance` to that visitor's light or dark. A widget
 that has that property (the icon picker does, and a widget of your own can)
 draws for it; one that has not is drawn in light.
+
+## Other things taken from the visitor
+
+Light and dark are one case of a general point: whatever a stack would ask
+the computer on the desktop, on the web the server would answer for itself,
+and for every visitor alike. Where that matters the browser answers
+instead, when it connects:
+
+- **How dates are written.** The order of day, month and year and the day
+  a week starts on go into `the webDateOrder` and `the webFirstWeekday` of
+  the visitor's copy of the stack. The Date Picker reads them. Month and
+  weekday names are not passed on and stay in the server's language.
+- **A header bar's look.** "Native" means iOS on Apple devices and Android
+  elsewhere, decided in the browser from the visitor's device, unless a
+  script chose a look.
 
 ## What limits the number of visitors
 

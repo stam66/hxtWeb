@@ -73,7 +73,8 @@ server to put it on (`root@203.0.113.5`), and press Deploy. The window:
 
 - lists the libraries the stack uses among those you have loaded, found by
   looking for their handler names in the stack's scripts; adjust the list
-  or add files if it guessed wrong;
+  or add files if it guessed wrong. Everything listed is sent unless you
+  click a line to leave it out;
 - lists the widgets of your own that the stack uses (those installed in
   your Extensions folder; the ones that come with the IDE are already on
   the server) and sends them with it;
@@ -197,6 +198,11 @@ window (kept in the stack with its other web settings) or put
 - Colours you set yourself are kept in both, as on the desktop: dark text
   you set on a card left at its default colour will be hard to read for a
   visitor in dark.
+- Widgets the browser draws (bars, segmented control, switch, tree view,
+  clock, spinner, graph, swatch) and plain shapes take light or dark
+  defaults where the stack gave them no colour. A widget made in the IDE
+  holds its light default colours as its own; like the widget itself, the
+  browser takes a colour that is still that default as not chosen.
 - Widgets the engine draws as pictures draw themselves. A widget with an
   `hxtAppearance` property is told the visitor's light or dark and can draw
   for it; any other is drawn in light.
@@ -256,7 +262,7 @@ droplet, with an `sslip.io` address for the certificate).
 
 | Control | In the browser | Event sent to its script |
 |---|---|---|
-| Push button | button, in its own colour if it has one | `mouseDown`, then `mouseUp` |
+| Push button | button, in its own colour if it has one; the default button is filled in the accent colour | `mouseDown`, then `mouseUp` |
 | Checkbox, radio button | checkbox, radio | `mouseUp` (radio buttons in a group clear each other) |
 | Option or pulldown menu | select, in its own colour; dividers, disabled items and ticks shown | `menuPick` (a pulldown keeps its title) |
 | Editable field | input or textarea | `textChanged` when typing pauses, `returnInField` on Enter (in a many-line field only if its script handles it), `closeField` on leaving |
@@ -272,8 +278,8 @@ droplet, with an `sslip.io` address for the certificate).
 | Group | clips its contents | none |
 | Icon widget (SVG path) | the same path, drawn as SVG in its colour | `mouseDown`, `mouseUp` |
 | Segmented control widget | a row of buttons, the chosen ones highlighted | `hiliteChanged` |
-| Switch widget | a switch | `hiliteChanged` |
-| Header bar widget | title and action icons | `mouseUp`, with `the mouseAction of me` giving the action |
+| Switch widget | a switch of the widget's own shape: a track 1.75 times as long as it is high, centred in the control | `hiliteChanged` |
+| Header bar widget | title and action icons, in the look of the visitor's device (see below) | `mouseUp`, with `the mouseAction of me` giving the action |
 | Navigation bar widget | a row of icons and labels | `hiliteChanged` |
 | Tree view widget | rows that fold and unfold, sorted as the widget sorts them | `hiliteChanged`, `actionDoubleClick`, `actionInspect` |
 | Line graph widget | the same graph, drawn as SVG | `mouseDown`, `mouseUp` |
@@ -523,6 +529,16 @@ Libraries the stack relies on must be loaded on the server too. The IDE
 loads these for you on the desktop; here, name them in `HXTWEB_LIBS`: library
 stacks (the data grid library), script libraries (also put in use) and
 compiled extension modules (`module.lcm`).
+
+## A header bar in the visitor's look
+
+A header bar's look is "native" unless a script sets it, and the widget
+takes native from the computer it runs on: iOS on a Mac (a centred title,
+the left action's label beside its icon), Android elsewhere (the title on
+the left, no label). A server is Linux, so every visitor would get the
+Android look. The browser decides instead: the iOS look on a Mac, iPhone or
+iPad, the Android look on anything else. A look a script chose with
+`set the theme of widget ...` is kept for everyone.
 
 ## Dates as the visitor writes them
 

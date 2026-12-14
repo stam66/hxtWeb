@@ -65,6 +65,15 @@ value:
    to draw in dark. hxtWeb passes each visitor's mode in a custom property
    of their copy of the stack instead, which a library has to look for.
 
+10. **A locale that can be set.** Date formats and the first weekday come
+    from the server's own settings, the same for every visitor. hxtWeb
+    passes each visitor's in custom properties of their copy of the stack,
+    which again a library has to look for.
+11. **A widget's native look.** `getNativeThemeName` answers for the
+    computer the engine runs on, so header bars are Android on a Linux
+    server whatever the visitor uses. The browser decides for the widgets
+    it draws; a widget drawn by the engine cannot be told.
+
 ## What differs from the desktop
 
 - Global variables are shared by every visitor; script locals and custom
@@ -76,3 +85,5 @@ value:
 - `the systemAppearance` is always `light`; the visitor's light or dark is
   in `the webAppearance` of their copy of the stack.
 - Hovering is not passed on.
+- Date order and the first weekday are the server's unless a script reads
+  `the webDateOrder` and `the webFirstWeekday` of its stack.
